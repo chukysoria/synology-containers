@@ -57,7 +57,7 @@ services:
 
   database:
     container_name: immich_postgres
-    image: ghcr.io/immich-app/postgres:18-vectorchord1.1.1@sha256:f7388adc1e3414800a71506528917f4f5615249f5fe7a872b1e1431e01b72ad7
+    image: ghcr.io/immich-app/postgres:18-vectorchord1.5.0@sha256:4df0a91b3f7a220f214434a9578ef69c8c9ebb7ec6f596400a6e93447d805b15
     environment:
       POSTGRES_PASSWORD: ${DB_PASSWORD}
       POSTGRES_USER: ${DB_USERNAME}
