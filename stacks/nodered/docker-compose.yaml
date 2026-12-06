@@ -1,7 +1,7 @@
 ---
 services:
   nodered:
-    image: ghcr.io/chukysoria/nodered:v1.4.33@sha256:f3135fc63b70c7be0c737d1bc1c20d7d102816aa10fac1fd5291eeb162d2490a
+    image: ghcr.io/chukysoria/nodered:v1.4.34@sha256:03cce10f2ea38dc39dd63b4549b3ba7bab859baa8f5726d395bb68b7a0d42d27
     container_name: nodered
     environment:
       # General LinuxServer.io
