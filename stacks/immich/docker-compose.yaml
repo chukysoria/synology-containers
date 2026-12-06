@@ -73,6 +73,33 @@ services:
     healthcheck:
       disable: false
 
+  immich-db-backup:
+    image: prodrigestivill/postgres-backup-local:18-alpine@sha256:74868950916ef6efe03fa1a3f116d3739b89c24b0f03d4da967b56c44276cf83
+    user: ${PUID:-1029}:${PGID:-65536}
+    restart: unless-stopped
+    depends_on:
+      database:
+        condition: service_healthy
+    networks:
+      - immich-internal
+    volumes:
+      - ${BASE_PATH:-/volume2/docker/}backups/immich:/backups
+    environment:
+      TZ: ${TZ:-Europe/Madrid}
+      POSTGRES_HOST: immich_postgres
+      POSTGRES_DB: ${DB_DATABASE_NAME:?Immich database name required}
+      POSTGRES_USER: ${DB_USERNAME:?Immich database username required}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Immich database password required}
+      POSTGRES_CLUSTER: "FALSE"
+      POSTGRES_EXTRA_OPTS: ""
+      SCHEDULE: "0 0 2 * * *"
+      BACKUP_ON_START: "TRUE"
+      BACKUP_KEEP_DAYS: 7
+      BACKUP_KEEP_WEEKS: 4
+      BACKUP_KEEP_MONTHS: 3
+    security_opt:
+      - no-new-privileges:true
+
 volumes:
   model-cache:
 networks:
