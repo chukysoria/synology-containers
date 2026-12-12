@@ -1,7 +1,7 @@
 ---
 services:
   portainer:
-    image: portainer/portainer-ee:2.45.4-alpine@sha256:f92ab4dfcabaaa00594400625e8e66efbb45fff85eb779485c33ec2d9e0b2eeb
+    image: portainer/portainer-ee:3.2.0-alpine@sha256:0835af829ad628278d7baf2ae7ac5624f07ca6ed0d16e2a0740b91fc243f5a33
     networks:
       - frontend
     volumes:
