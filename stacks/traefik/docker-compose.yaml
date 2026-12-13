@@ -1,7 +1,7 @@
 ---
 services:
   traefik:
-    image: ghcr.io/chukysoria/traefik:v1.2.18@sha256:02079d304b78698d483a96c812087f6da91a9cef487dddb1f993cd2e66171247
+    image: ghcr.io/chukysoria/traefik:v1.2.20@sha256:0d45719c6285989816ed2c14f6ac5d02f25cc558a1972a26092b92e1ae76d26e
     networks:
       frontend:
       macvlan:
