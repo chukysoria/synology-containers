@@ -1,7 +1,7 @@
 name: ghostfolio
 services:
   ghostfolio:
-    image: ghostfolio/ghostfolio:3.102.0@sha256:1a4b3fb13239eea2f4866fcfaf62e70958cdf621d2b8c2116430c79e59d3afa8
+    image: ghostfolio/ghostfolio:3.106.0@sha256:0a1563c364c045fc4fc416a29c2e80c098fc6ab38364e7579f563b6aa680945b
     container_name: ghostfolio
     restart: unless-stopped
     init: true
