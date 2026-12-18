@@ -1,6 +1,6 @@
 services:
   app:
-    image: fireflyiii/core:version-6.7.21@sha256:0fa6bd5e135d23f2f272822a9322fcf4cd4b7f986a3865532d20b6ee9073fb74
+    image: fireflyiii/core:version-6.7.21@sha256:61f9a3ea1555ffa5335e4c2c40eb650a7a501e3609f056552bdef2157732d929
     hostname: app
     container_name: firefly_iii_core
     networks:
