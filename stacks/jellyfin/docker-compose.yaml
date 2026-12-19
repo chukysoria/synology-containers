@@ -58,6 +58,8 @@ services:
       TS_HOSTNAME: jellyfin
       TS_STATE_DIR: /var/lib/tailscale
       TS_USERSPACE: true
+      # Drop prefs saved in the reused state by the old mod (e.g. --ssh)
+      TS_EXTRA_ARGS: --reset
       TS_SERVE_CONFIG: /config/serve.json
     configs:
       - source: ts_jellyfin_serve
