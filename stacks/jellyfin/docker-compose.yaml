@@ -2,6 +2,18 @@
 volumes:
   ts_jellyfin:
 
+configs:
+  ts_jellyfin_serve:
+    content: |
+      {
+        "TCP": {"443": {"HTTPS": true}},
+        "Web": {
+          "$${TS_CERT_DOMAIN}:443": {
+            "Handlers": {"/": {"Proxy": "http://jellyfin:8096"}}
+          }
+        }
+      }
+
 services:
   jellyfin:
     image: lscr.io/linuxserver/jellyfin:12.4ubu2604-ls64@sha256:56ebae1f05cf14eee21da9321bc7e00f68c3522ac47091adb38b6104182710b9
@@ -10,20 +22,11 @@ services:
       PUID: ${PUID:-1029}
       PGID: ${PGID:-65536}
       TZ: ${TZ:-Europe/Madrid}
-      DOCKER_MODS: "ghcr.io/chukysoria/tailscale-mod:v1.1.5"
-      # Tailscale
-      TAILSCALE_AUTHKEY: ${TAILSCALE_AUTHKEY:?Tailscale Authorization key}
-      TAILSCALE_SERVE_MODE: https
-      TAILSCALE_USE_SSH: 1
-      TAILSCALE_STATE_DIR: /tsconfig
-      TAILSCALE_HOSTNAME: jellyfin
-      TAILSCALE_SERVE_PORT: 8096
       # Jellyfin
       JELLYFIN_PublishedServerUrl: "https://jellyfin.${DOMAIN:-boulebar.duckdns.org}"
     networks:
       - frontend
     volumes:
-      - ts_jellyfin:/tsconfig
       - ${BASE_PATH:-/volume2/docker/}jellyfin:/config:rw
       - /volume2/music:/media/music
       - /volume2/video:/media/video
@@ -46,6 +49,26 @@ services:
       # Services
       traefik.http.services.jellyfin-svc.loadbalancer.server.port: 8096
       traefik.udp.services.jellyfin-udp-svc.loadbalancer.server.port: 7359
+
+  # Tailscale sidecar (the tailscale mod does not work on the Ubuntu 26.04 based image)
+  tailscale-jellyfin:
+    image: tailscale/tailscale:v1.106.6
+    environment:
+      TS_AUTHKEY: ${TAILSCALE_AUTHKEY:?Tailscale Authorization key}
+      TS_HOSTNAME: jellyfin
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: true
+      TS_SERVE_CONFIG: /config/serve.json
+    configs:
+      - source: ts_jellyfin_serve
+        target: /config/serve.json
+    volumes:
+      - ts_jellyfin:/var/lib/tailscale
+    networks:
+      - frontend
+    depends_on:
+      - jellyfin
+    restart: unless-stopped
 
   seerr:
     image: ghcr.io/seerr-team/seerr:v3.5.2@sha256:aadee014b40e28cf9aa4928bc9d1183a6eb08f8c44d543cddc9efdcb16549be2
