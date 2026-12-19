@@ -4,7 +4,7 @@ volumes:
 
 services:
   vaultwarden:
-    image: ghcr.io/chukysoria/vaultwarden:v0.5.67@sha256:6950eaf4f173a48131f9472d36d5c91e7b8c325b801707648a53e4510daf0456
+    image: ghcr.io/chukysoria/vaultwarden:v0.5.68@sha256:655f31639d442c81eea2fc013aaad56f4a196533246dc1ae44e8321229fdd838
     networks:
       - frontend
     volumes:
