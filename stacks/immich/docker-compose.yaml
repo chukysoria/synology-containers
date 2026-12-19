@@ -97,6 +97,9 @@ services:
       BACKUP_KEEP_DAYS: 7
       BACKUP_KEEP_WEEKS: 4
       BACKUP_KEEP_MONTHS: 3
+    # Image declares VOLUME /var/lib/postgresql (unused here); mounting tmpfs avoids a new anonymous volume on every recreate
+    tmpfs:
+      - /var/lib/postgresql
     security_opt:
       - no-new-privileges:true
 
