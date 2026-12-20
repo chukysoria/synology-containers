@@ -20,7 +20,7 @@ services:
       traefik.http.routers.fireflyiii-rtr.middlewares: authentik@docker
 
   firefly-pico:
-    image: cioraneanu/firefly-pico:1.13.0@sha256:4c80c9755444fd70e76fc3861bdeda88c8ae8ba44ac0e2f751399e55a818f250
+    image: cioraneanu/firefly-pico:1.13.2@sha256:91db52b543a0d7444db74a880f3d5231e8b5403d3eb09b4258ef1f838cd52847
     container_name: firefly_pico
     environment:
       - FIREFLY_URL=http://app:8080
