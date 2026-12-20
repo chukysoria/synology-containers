@@ -20,7 +20,7 @@ services:
       traefik.http.routers.fireflyiii-rtr.rule: Host(`firefly.${DOMAIN:-boulebar.duckdns.org}`)
       traefik.http.routers.fireflyiii-rtr.middlewares: authentik@docker
       # API y OAuth: sin Authentik (Firefly valida el token)
-      traefik.http.routers.fireflyiii-api-rtr.rule: Host(`firefly.${DOMAIN:-boulebar.duckdns.org}`) && (PathPrefix(`/api`) || PathPrefix(`/oauth`))
+      traefik.http.routers.fireflyiii-api-rtr.rule: Host(`firefly.${DOMAIN:-boulebar.duckdns.org}`) && (PathPrefix(`/api`))
       traefik.http.routers.fireflyiii-api-rtr.priority: 100
 
   firefly-pico:
