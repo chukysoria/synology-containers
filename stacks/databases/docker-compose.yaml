@@ -1,7 +1,7 @@
 ---
 services:
   timescale-db:
-    image: timescale/timescaledb-ha:pg18-ts2.32@sha256:b565ea08168412e8bfce96be1a3350d4a9c90ff74e4cc109bccc69c7e6062028
+    image: timescale/timescaledb-ha:pg18-ts2.32@sha256:533b831b4907c17a4bbd6e2779a659a6f8d1d9a3ede07865dc6bf68665ebb988
     container_name: timescaledb
     restart: unless-stopped    
     volumes:
