@@ -4,7 +4,7 @@ volumes:
 
 services:
   homeassistant:
-    image: lscr.io/linuxserver/homeassistant:2026.12.3-ls275@sha256:54e0aae0d1637002979601f0dfc13836839e8c29f7e9e8812a1b933161479edd
+    image: lscr.io/linuxserver/homeassistant:2026.12.3-ls277@sha256:7d0ba607727132abef9c2c8b5292885d9a1c0b382d6543aff0b019e00d26d9f4
     container_name: homeassistant
     environment:
       # General LinuxServer.io
