@@ -34,7 +34,7 @@ services:
   # Consistent SQLite backup (sqlite3 .backup) plus attachments/sends/keys, so Hyper Backup
   # doesn't have to copy the live db.sqlite3 + WAL.
   vaultwarden-backup:
-    image: bruceforce/vaultwarden-backup:2.1.6@sha256:3e464a652874b9575c8a8687cf5504d78ce47b6592e63d50dd32e1c5c882e319
+    image: bruceforce/vaultwarden-backup:2.1.7@sha256:dd9ddf61567e3fe5cb83c1c3cfb850f6f8c230f47148b04429ea87f52730746b
     network_mode: none
     restart: unless-stopped
     depends_on:
