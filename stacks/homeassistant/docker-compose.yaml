@@ -212,14 +212,16 @@ configs:
                 - url: ${HA_BACKEND_URL:?Home Assistant VM URL, e.g. http://192.168.1.20:8123}
 
 services:
-  # One-shot: fixes ownership of the log volume and vendors the CrowdSec bouncer plugin (pinned commit)
+  # One-shot: creates the access log, fixes ownership of the log volume and vendors the CrowdSec bouncer plugin (pinned commit)
   # so the plugin is never downloaded by ha-traefik. Re-runs are no-ops once the pinned commit is in place.
   ha-init:
     image: alpine/git:v2.56.1@sha256:9715cfe170c5ace9f686bf65e325bca30296b8ad7ba20a910e4db2df17a224d5
     entrypoint: ["sh", "-ec"]
     command:
       - |
-        chown 65532:65532 /logs/traefik
+        # CrowdSec resolves its log glob only at startup, so the file must exist before it starts
+        touch /logs/traefik/access.log
+        chown 65532:65532 /logs/traefik /logs/traefik/access.log
         D=/plugins-local/src/github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin
         SHA=b520a677295f91e132c537ed3fad551465acebe0 # v1.8.5
         if [ "$$(git -C $$D rev-parse HEAD 2>/dev/null)" != "$$SHA" ]; then
