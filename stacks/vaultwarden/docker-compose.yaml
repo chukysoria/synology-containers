@@ -296,6 +296,13 @@ services:
       - vaultwarden-egress # hub, community blocklists
     security_opt:
       - no-new-privileges:true
+    # Traefik waits for this: the bouncer plugin needs the LAPI up to load decisions at startup
+    healthcheck:
+      test: ["CMD", "cscli", "lapi", "status"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 90s # first start installs the hub collections
     depends_on:
       vw-init:
         condition: service_completed_successfully
@@ -330,7 +337,7 @@ services:
       vw-init:
         condition: service_completed_successfully
       vw-crowdsec:
-        condition: service_started
+        condition: service_healthy
       vaultwarden:
         condition: service_started
     restart: unless-stopped
