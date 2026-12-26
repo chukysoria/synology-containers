@@ -48,4 +48,4 @@ services:
 
 networks:
   frontend:
-    external: true # Defined in databases
+    external: true # Defined in networks.yaml

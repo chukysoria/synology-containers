@@ -27,6 +27,6 @@ services:
 
 networks:
   frontend:
-    external: true # Defined in base compose file
+    external: true # Defined in networks.yaml
   macvlan:
-    external: true # Defined by base compose file
+    external: true # Defined in networks.yaml

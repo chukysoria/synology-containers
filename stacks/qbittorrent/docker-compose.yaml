@@ -89,4 +89,4 @@ services:
 
 networks:
   frontend:
-    external: true # Defined in Portainer
+    external: true # Defined in networks.yaml

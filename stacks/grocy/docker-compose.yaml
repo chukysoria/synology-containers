@@ -28,4 +28,4 @@ services:
 
 networks:
   frontend:
-    external: true
+    external: true # Defined in networks.yaml

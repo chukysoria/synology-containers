@@ -109,4 +109,4 @@ volumes:
 networks:
   immich-internal:
   frontend:
-    external: true
+    external: true # Defined in networks.yaml

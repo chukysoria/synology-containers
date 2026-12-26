@@ -12,7 +12,6 @@ services:
       grafana-db-net:
       authentik-db-net:
       firefly-db-net:
-      ghostfolio-db-net:
     ports:
       - 5433:5432
     healthcheck:
@@ -43,7 +42,6 @@ services:
     networks:
       - database
       - firefly-db-net
-      - ghostfolio-db-net
 
   # Daily logical dump of the whole cluster (pg_dumpall) so Hyper Backup captures a consistent copy
   # instead of the live data directory. Restore with: gunzip -c <file> | psql -U <user> postgres
@@ -115,12 +113,10 @@ networks:
         - subnet: 172.19.0.0/24
           gateway: 172.19.0.1
   authentik-db-net:
-    external: true
+    external: true # Defined in networks.yaml
   grafana-db-net:
-    external: true
+    external: true # Defined in networks.yaml
   firefly-db-net:
-    external: true
-  ghostfolio-db-net:
-    external: true
+    external: true # Defined in networks.yaml
   frontend:
-    external: true # Defined in portainer
+    external: true # Defined in networks.yaml

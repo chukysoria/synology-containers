@@ -1,4 +1,40 @@
+# Shared networks used by more than one compose project.
+# Deploy this stack FIRST (before portainer/adguard/traefik/...):
+#   docker compose -f stacks/networks.yaml up -d
+# Every other stack references these as `external: true`.
+#
+# Networks used by a single stack (e.g. immich-internal, vaultwarden-*, traefik socket-proxy,
+# database) are NOT defined here: they live in that stack's own compose file.
+#
+# Subnets match the networks currently running on the NAS so they can be adopted as-is.
+name: networks
+
+services:
+  # Compose only creates networks that a service uses, so this one-shot container
+  # exists purely to attach to all of them. It exits immediately; that is expected.
+  anchor:
+    image: busybox:1.37
+    command: ["true"]
+    restart: "no"
+    networks:
+      - frontend
+      - macvlan
+      - authentik-db-net
+      - grafana-db-net
+      - firefly-db-net
+      - firefly-net
+      - firefly-frontend-net
+      - nodered-backend-net
+
 networks:
+  # Reverse-proxy network: anything routed by Traefik joins this one.
+  frontend:
+    name: frontend
+    ipam:
+      config:
+        - subnet: 172.18.0.0/16
+          gateway: 172.18.0.1
+
   macvlan:
     name: macvlan
     driver: macvlan
@@ -11,7 +47,45 @@ networks:
           gateway: 192.168.1.1
           aux_addresses:
             torrent: 192.168.1.48
+
+  # Database access, one per consumer so each app only reaches its own DB
   authentik-db-net:
+    name: authentik-db-net
+    ipam:
+      config:
+        - subnet: 172.27.0.0/16
+          gateway: 172.27.0.1
   grafana-db-net:
+    name: grafana-db-net
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16
+          gateway: 172.28.0.1
   firefly-db-net:
-  ghostfolio-db-net:
+    name: firefly-db-net
+    ipam:
+      config:
+        - subnet: 172.29.0.0/16
+          gateway: 172.29.0.1
+
+  # Firefly III (core + importer live in separate compose files)
+  firefly-net:
+    name: firefly-net
+    ipam:
+      config:
+        - subnet: 172.19.6.0/24
+          gateway: 172.19.6.1
+  firefly-frontend-net:
+    name: firefly-frontend-net
+    ipam:
+      config:
+        - subnet: 192.168.32.0/20
+          gateway: 192.168.32.1
+
+  # Shared between nodered and firefly core
+  nodered-backend-net:
+    name: nodered-backend-net
+    ipam:
+      config:
+        - subnet: 192.168.48.0/20
+          gateway: 192.168.48.1

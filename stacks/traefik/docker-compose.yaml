@@ -71,8 +71,8 @@ networks:
   socket-proxy:
     internal: true # Only Traefik <-> proxy, no outside access
   frontend:
-    external: true # Defined in portainer
+    external: true # Defined in networks.yaml
   macvlan:
-    external: true # Defined in base
+    external: true # Defined in networks.yaml
   firefly-frontend-net:
-    external: true # Defined in base
+    external: true # Defined in networks.yaml
