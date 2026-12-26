@@ -1,34 +1,241 @@
 ---
+# Vaultwarden exposed through Tailscale Funnel, via a dedicated Traefik instance:
+#
+#   Internet -> Funnel (vw.<tailnet>.ts.net:443) -> vw-tailscale -> vw-traefik:8444 -> vaultwarden
+#   Tailnet  -> vw.<tailnet>.ts.net:8443 (tailnet-only, NOT funnel) -> vw-traefik:8445 -> vaultwarden (incl. /admin)
+#
+# Isolation:
+#   - vaultwarden-internal (internal: true, no egress): vw-traefik <-> vw-tailscale <-> vaultwarden
+#   - vaultwarden-egress: only vw-tailscale (Tailscale control plane) and vaultwarden (SMTP, push, icons)
+#   - Nothing here is attached to the shared `frontend` network, and the main Traefik is not involved.
+#
+# Requires a NEW env var in Portainer: TAILSCALE_VW_AUTHKEY, a *tagged* key (tag:vaultwarden),
+# ideally ephemeral/single-use. See the tailnet policy notes in the repo history / PR description.
+
 volumes:
-  ts_vaultwarden:
+  ts_vw_sidecar:
+
+configs:
+  vw_ts_serve:
+    # :443 is published to the internet (Funnel); :8443 has no AllowFunnel entry, so it is tailnet-only.
+    content: |
+      {
+        "TCP": {"443": {"HTTPS": true}, "8443": {"HTTPS": true}},
+        "Web": {
+          "$${TS_CERT_DOMAIN}:443": {
+            "Handlers": {"/": {"Proxy": "http://vw-traefik:8444"}}
+          },
+          "$${TS_CERT_DOMAIN}:8443": {
+            "Handlers": {"/": {"Proxy": "http://vw-traefik:8445"}}
+          }
+        },
+        "AllowFunnel": {"$${TS_CERT_DOMAIN}:443": true}
+      }
+
+  vw_traefik_static:
+    content: |
+      global:
+        checkNewVersion: false
+        sendAnonymousUsage: false
+      log:
+        level: INFO
+      # Access log kept to verify which header carries the real client IP and to feed CrowdSec later.
+      accessLog:
+        format: json
+        fields:
+          defaultMode: keep
+          headers:
+            defaultMode: drop
+            names:
+              X-Forwarded-For: keep
+              Tailscale-Ingress-Src: keep
+              User-Agent: keep
+      ping:
+        entryPoint: ping
+      providers:
+        file:
+          filename: /etc/traefik/dynamic.yml
+          watch: false
+      entryPoints:
+        ping:
+          address: ":8082"
+          http:
+            aliasHeadersStrategy: delete
+        # Internet-facing (Funnel). Only routers explicitly attached to "funnel" are reachable.
+        funnel:
+          address: ":8444"
+          forwardedHeaders:
+            trustedIPs:
+              - 172.19.20.10/32 # vw-tailscale, the only peer allowed to set X-Forwarded-*
+          http:
+            aliasHeadersStrategy: delete
+            encodedCharacters:
+              allowEncodedSlash: false
+              allowEncodedBackSlash: false
+              allowEncodedNullCharacter: false
+              allowEncodedSemicolon: false
+              allowEncodedPercent: false
+              allowEncodedQuestionMark: false
+              allowEncodedHash: false
+          transport:
+            respondingTimeouts:
+              readTimeout: 300s # attachment/send uploads
+              idleTimeout: 180s
+        # Tailnet-only (admin access). Not published by Funnel.
+        tailnet:
+          address: ":8445"
+          forwardedHeaders:
+            trustedIPs:
+              - 172.19.20.10/32
+          http:
+            aliasHeadersStrategy: delete
+            encodedCharacters:
+              allowEncodedSlash: false
+              allowEncodedBackSlash: false
+              allowEncodedNullCharacter: false
+              allowEncodedSemicolon: false
+              allowEncodedPercent: false
+              allowEncodedQuestionMark: false
+              allowEncodedHash: false
+
+  vw_traefik_dynamic:
+    content: |
+      http:
+        routers:
+          # Everything except /admin. Unmatched requests (other hosts, /admin) get a Traefik 404.
+          vw-funnel:
+            entryPoints: [funnel]
+            priority: 100
+            rule: HostRegexp(`^vw\.[a-z0-9-]+\.ts\.net$$`) && !PathPrefix(`/admin`)
+            middlewares: [vw-inflight, vw-ratelimit, vw-headers]
+            service: vaultwarden
+          # Credential-handling endpoints get a much tighter rate limit.
+          vw-funnel-auth:
+            entryPoints: [funnel]
+            priority: 200
+            rule: >-
+              HostRegexp(`^vw\.[a-z0-9-]+\.ts\.net$$`) && !PathPrefix(`/admin`) &&
+              (PathPrefix(`/identity`) || Path(`/api/accounts/prelogin`) ||
+              Path(`/api/accounts/verify-password`) || PathPrefix(`/api/two-factor`))
+            middlewares: [vw-inflight, vw-ratelimit-auth, vw-headers]
+            service: vaultwarden
+          # Tailnet-only: full app including /admin (Vaultwarden's own admin token + rate limit still apply).
+          vw-tailnet:
+            entryPoints: [tailnet]
+            rule: HostRegexp(`^vw\.[a-z0-9-]+\.ts\.net$$`)
+            middlewares: [vw-headers]
+            service: vaultwarden
+
+        middlewares:
+          # Limits are per client IP = rightmost X-Forwarded-For entry (added by the trusted sidecar).
+          vw-ratelimit:
+            rateLimit:
+              average: 30
+              burst: 100
+              period: 1s
+              sourceCriterion:
+                ipStrategy:
+                  depth: 1
+          vw-ratelimit-auth:
+            rateLimit:
+              average: 20
+              burst: 10
+              period: 1m
+              sourceCriterion:
+                ipStrategy:
+                  depth: 1
+          vw-inflight:
+            inFlightReq:
+              amount: 25
+              sourceCriterion:
+                ipStrategy:
+                  depth: 1
+          vw-headers:
+            headers:
+              stsSeconds: 31536000
+              frameDeny: true
+              contentTypeNosniff: true
+              referrerPolicy: same-origin
+              permissionsPolicy: "geolocation=(), microphone=(), payment=(), usb=()"
+              customResponseHeaders:
+                Server: ""
+                X-Powered-By: ""
+
+        services:
+          vaultwarden:
+            loadBalancer:
+              servers:
+                - url: http://vaultwarden:7979
 
 services:
   vaultwarden:
     image: ghcr.io/chukysoria/vaultwarden:v0.5.69@sha256:c87b6f7fdd060229e59af4ac947914e521829fb2b78aab54e633bf02b288ae25
     networks:
-      - frontend
+      - vaultwarden-internal
+      - vaultwarden-egress
     volumes:
-      - ts_vaultwarden:/tsconfig
       - ${BASE_PATH:-/volume2/docker/}vaultwarden:/app/vw/data:rw
     environment:
       # General LinuServer.io
       PUID: ${PUID:-1029}
       PGID: ${PGID:-65536}
       TZ: ${TZ:-Europe/Madrid}
-      DOCKER_MODS: ghcr.io/chukysoria/tailscale-mod:v1.1.5
-      # Tailscale
-      TAILSCALE_AUTHKEY: ${TAILSCALE_AUTHKEY:?Tailscale Authorization key}
-      TAILSCALE_SERVE_MODE: https
-      TAILSCALE_FUNNEL: 1
-      TAILSCALE_USE_SSH: 1
-      TAILSCALE_STATE_DIR: /tsconfig
-      TAILSCALE_HOSTNAME: vw
-      TAILSCALE_SERVE_PORT: 7979
       # Vaultwarden
       ROCKET_PORT: 7979
-    labels:
-      - "traefik.enable=true"
-      - "traefik.http.routers.vaultwarden.rule=Host(`vw.${DOMAIN:-boulebar.duckdns.org}`)"
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+  # Dedicated Traefik: only reachable from vw-tailscale, no egress, no Docker socket, no other routes.
+  vw-traefik:
+    image: traefik:v3.8.3@sha256:1b619d8d1a5b81c0669c88bb131d09e8fbf578f5105e6d4bc516121ef7db0a09
+    user: "65532:65532"
+    networks:
+      - vaultwarden-internal
+    configs:
+      - source: vw_traefik_static
+        target: /etc/traefik/traefik.yml
+      - source: vw_traefik_dynamic
+        target: /etc/traefik/dynamic.yml
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    depends_on:
+      - vaultwarden
+    restart: unless-stopped
+
+  # Funnel / tailnet entry point. Joins the tailnet as a tagged node.
+  vw-tailscale:
+    image: tailscale/tailscale:v1.106.6@sha256:b6f00ab1c0a8423591e587847c58ac21f64c043fc644a161a7f85791dbd94f45
+    environment:
+      TS_AUTHKEY: ${TAILSCALE_VW_AUTHKEY:?Tailscale auth key tagged tag:vaultwarden}
+      TS_HOSTNAME: vw
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: true
+      TS_EXTRA_ARGS: --advertise-tags=tag:vaultwarden
+      TS_SERVE_CONFIG: /config/serve.json
+    configs:
+      - source: vw_ts_serve
+        target: /config/serve.json
+    volumes:
+      - ts_vw_sidecar:/var/lib/tailscale
+    networks:
+      vaultwarden-internal:
+        ipv4_address: 172.19.20.10 # must match forwardedHeaders.trustedIPs above
+      vaultwarden-egress:
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      vw-traefik:
+        condition: service_healthy
     restart: unless-stopped
 
   # Consistent SQLite backup (sqlite3 .backup) plus attachments/sends/keys, so Hyper Backup
@@ -54,5 +261,17 @@ services:
       - no-new-privileges:true
 
 networks:
-  frontend:
-    external: true # Defined in Portainer
+  # No egress: Traefik lives here together with the sidecar and Vaultwarden.
+  vaultwarden-internal:
+    name: vaultwarden-internal
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.19.20.0/24
+  # Outbound-capable network for the sidecar (Tailscale) and Vaultwarden (SMTP/push/icons).
+  # Fixed subnet so LAN-egress firewall rules can target it.
+  vaultwarden-egress:
+    name: vaultwarden-egress
+    ipam:
+      config:
+        - subnet: 172.19.21.0/24
