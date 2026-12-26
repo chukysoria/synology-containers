@@ -9,11 +9,23 @@
 #   - vaultwarden-egress: only vw-tailscale (Tailscale control plane) and vaultwarden (SMTP, push, icons)
 #   - Nothing here is attached to the shared `frontend` network, and the main Traefik is not involved.
 #
-# Requires a NEW env var in Portainer: TAILSCALE_VW_AUTHKEY, a *tagged* key (tag:vaultwarden),
-# ideally ephemeral/single-use. See the tailnet policy notes in the repo history / PR description.
+# CrowdSec: vw-crowdsec reads the Traefik access log (4xx/5xx) and the Vaultwarden log; the Traefik
+# bouncer plugin (loaded as a *local* plugin by vw-init, because vw-traefik has no egress) enforces bans.
+#
+# The Tailscale identity (node "vw") is kept by reusing the old ts_vaultwarden volume (state dir moved
+# from /tsconfig to /var/lib/tailscale). The node is still user-owned: to apply ACL tags, tag it in the
+# admin console (Machines -> vw -> Edit ACL tags).
+#
+# Required env vars (Portainer): TAILSCALE_AUTHKEY (existing) and CROWDSEC_BOUNCER_KEY
+# (new, any random string, e.g. `openssl rand -hex 32`).
 
 volumes:
-  ts_vw_sidecar:
+  ts_vaultwarden: # Tailscale state of node "vw" (reused to keep its identity)
+  vw_logs_vaultwarden:
+  vw_logs_traefik:
+  vw_traefik_plugins:
+  vw_crowdsec_config:
+  vw_crowdsec_data:
 
 configs:
   vw_ts_serve:
@@ -32,6 +44,18 @@ configs:
         "AllowFunnel": {"$${TS_CERT_DOMAIN}:443": true}
       }
 
+  vw_crowdsec_acquis:
+    content: |
+      filenames:
+        - /var/log/traefik/*.log # globs: the files may not exist yet when CrowdSec starts
+      labels:
+        type: traefik
+      ---
+      filenames:
+        - /var/log/vaultwarden/*.log
+      labels:
+        type: Vaultwarden
+
   vw_traefik_static:
     content: |
       global:
@@ -41,7 +65,11 @@ configs:
         level: INFO
       # Access log kept to verify which header carries the real client IP and to feed CrowdSec later.
       accessLog:
+        filePath: /var/log/traefik/access.log
         format: json
+        filters:
+          statusCodes:
+            - "400-599" # keeps the file small; this is what CrowdSec scenarios need
         fields:
           defaultMode: keep
           headers:
@@ -52,6 +80,10 @@ configs:
               User-Agent: keep
       ping:
         entryPoint: ping
+      experimental:
+        localPlugins:
+          crowdsec-bouncer-traefik-plugin:
+            moduleName: github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin
       providers:
         file:
           filename: /etc/traefik/dynamic.yml
@@ -107,7 +139,7 @@ configs:
             entryPoints: [funnel]
             priority: 100
             rule: HostRegexp(`^vw\.[a-z0-9-]+\.ts\.net$$`) && !PathPrefix(`/admin`)
-            middlewares: [vw-inflight, vw-ratelimit, vw-headers]
+            middlewares: [vw-crowdsec, vw-inflight, vw-ratelimit, vw-headers]
             service: vaultwarden
           # Credential-handling endpoints get a much tighter rate limit.
           vw-funnel-auth:
@@ -117,7 +149,7 @@ configs:
               HostRegexp(`^vw\.[a-z0-9-]+\.ts\.net$$`) && !PathPrefix(`/admin`) &&
               (PathPrefix(`/identity`) || Path(`/api/accounts/prelogin`) ||
               Path(`/api/accounts/verify-password`) || PathPrefix(`/api/two-factor`))
-            middlewares: [vw-inflight, vw-ratelimit-auth, vw-headers]
+            middlewares: [vw-crowdsec, vw-inflight, vw-ratelimit-auth, vw-headers]
             service: vaultwarden
           # Tailnet-only: full app including /admin (Vaultwarden's own admin token + rate limit still apply).
           vw-tailnet:
@@ -127,6 +159,20 @@ configs:
             service: vaultwarden
 
         middlewares:
+          # Bans decided by CrowdSec (stream mode: decisions are cached and refreshed every 60s).
+          vw-crowdsec:
+            plugin:
+              crowdsec-bouncer-traefik-plugin:
+                enabled: true
+                crowdsecMode: stream
+                crowdsecLapiScheme: http
+                crowdsecLapiHost: vw-crowdsec:8080
+                crowdsecLapiKey: ${CROWDSEC_BOUNCER_KEY}
+                updateIntervalSeconds: 60
+                defaultDecisionSeconds: 60
+                forwardedHeadersTrustedIPs:
+                  - 172.19.20.10/32
+                logLevel: INFO
           # Limits are per client IP = rightmost X-Forwarded-For entry (added by the trusted sidecar).
           vw-ratelimit:
             rateLimit:
@@ -175,6 +221,7 @@ services:
       - vaultwarden-egress
     volumes:
       - ${BASE_PATH:-/volume2/docker/}vaultwarden:/app/vw/data:rw
+      - vw_logs_vaultwarden:/app/vw/logs:rw
     environment:
       # General LinuServer.io
       PUID: ${PUID:-1029}
@@ -182,8 +229,76 @@ services:
       TZ: ${TZ:-Europe/Madrid}
       # Vaultwarden
       ROCKET_PORT: 7979
+      # Client IP as seen by the sidecar (first X-Forwarded-For entry); also what CrowdSec reads from the log
+      IP_HEADER: X-Forwarded-For
+      LOG_FILE: /app/vw/logs/vaultwarden.log
+      LOG_LEVEL: warn
+      EXTENDED_LOGGING: "true"
     security_opt:
       - no-new-privileges:true
+    depends_on:
+      vw-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  # One-shot: fixes ownership of the log volumes and vendors the CrowdSec bouncer plugin (pinned commit)
+  # so vw-traefik never needs internet access. Re-runs are no-ops once the pinned commit is in place.
+  vw-init:
+    image: alpine/git:v2.56.1@sha256:9715cfe170c5ace9f686bf65e325bca30296b8ad7ba20a910e4db2df17a224d5
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        chown ${PUID:-1029}:${PGID:-65536} /logs/vaultwarden
+        chown 65532:65532 /logs/traefik
+        D=/plugins-local/src/github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin
+        SHA=b520a677295f91e132c537ed3fad551465acebe0 # v1.8.5
+        if [ "$$(git -C $$D rev-parse HEAD 2>/dev/null)" != "$$SHA" ]; then
+          rm -rf $$D
+          mkdir -p $$(dirname $$D)
+          git clone --quiet --branch v1.8.5 --depth 1 https://github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin $$D
+          [ "$$(git -C $$D rev-parse HEAD)" = "$$SHA" ]
+        fi
+        chmod -R a+rX /plugins-local
+    volumes:
+      - vw_logs_vaultwarden:/logs/vaultwarden
+      - vw_logs_traefik:/logs/traefik
+      - vw_traefik_plugins:/plugins-local
+    networks:
+      - vaultwarden-egress
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+    security_opt:
+      - no-new-privileges:true
+    restart: "no"
+
+  # Reads the Traefik and Vaultwarden logs, decides bans, pulls community blocklists.
+  vw-crowdsec:
+    image: crowdsecurity/crowdsec:v1.8.3@sha256:37c8e8120838a18e1e27e1cd175764018143121972f3934ae801129fcc3c3c42
+    environment:
+      TZ: ${TZ:-Europe/Madrid}
+      COLLECTIONS: crowdsecurity/traefik crowdsecurity/http-cve crowdsecurity/base-http-scenarios Dominic-Wagner/vaultwarden
+      # Registers the bouncer used by the Traefik plugin (same key is given to the plugin in vw_traefik_dynamic)
+      BOUNCER_KEY_traefik: ${CROWDSEC_BOUNCER_KEY:?CrowdSec bouncer key (openssl rand -hex 32)}
+    configs:
+      - source: vw_crowdsec_acquis
+        target: /etc/crowdsec/acquis.yaml
+    volumes:
+      - vw_crowdsec_config:/etc/crowdsec
+      - vw_crowdsec_data:/var/lib/crowdsec/data
+      - vw_logs_traefik:/var/log/traefik:ro
+      - vw_logs_vaultwarden:/var/log/vaultwarden:ro
+    networks:
+      - vaultwarden-internal # LAPI for vw-traefik
+      - vaultwarden-egress # hub, community blocklists
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      vw-init:
+        condition: service_completed_successfully
     restart: unless-stopped
 
   # Dedicated Traefik: only reachable from vw-tailscale, no egress, no Docker socket, no other routes.
@@ -197,7 +312,10 @@ services:
         target: /etc/traefik/traefik.yml
       - source: vw_traefik_dynamic
         target: /etc/traefik/dynamic.yml
-    read_only: true
+    volumes:
+      - vw_logs_traefik:/var/log/traefik:rw
+      - vw_traefik_plugins:/plugins-local:ro
+    # No read_only: Compose copies inline `configs` into the container filesystem at create time.
     cap_drop:
       - ALL
     security_opt:
@@ -209,24 +327,30 @@ services:
       retries: 3
       start_period: 10s
     depends_on:
-      - vaultwarden
+      vw-init:
+        condition: service_completed_successfully
+      vw-crowdsec:
+        condition: service_started
+      vaultwarden:
+        condition: service_started
     restart: unless-stopped
 
-  # Funnel / tailnet entry point. Joins the tailnet as a tagged node.
+  # Funnel / tailnet entry point. Keeps the identity (state volume) of the old in-container node "vw".
   vw-tailscale:
     image: tailscale/tailscale:v1.106.6@sha256:b6f00ab1c0a8423591e587847c58ac21f64c043fc644a161a7f85791dbd94f45
     environment:
-      TS_AUTHKEY: ${TAILSCALE_VW_AUTHKEY:?Tailscale auth key tagged tag:vaultwarden}
+      TS_AUTHKEY: ${TAILSCALE_AUTHKEY:?Tailscale Authorization key}
       TS_HOSTNAME: vw
       TS_STATE_DIR: /var/lib/tailscale
       TS_USERSPACE: true
-      TS_EXTRA_ARGS: --advertise-tags=tag:vaultwarden
+      # Drop prefs saved in the reused state by the old mod (e.g. --ssh)
+      TS_EXTRA_ARGS: --reset
       TS_SERVE_CONFIG: /config/serve.json
     configs:
       - source: vw_ts_serve
         target: /config/serve.json
     volumes:
-      - ts_vw_sidecar:/var/lib/tailscale
+      - ts_vaultwarden:/var/lib/tailscale
     networks:
       vaultwarden-internal:
         ipv4_address: 172.19.20.10 # must match forwardedHeaders.trustedIPs above
