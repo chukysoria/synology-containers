@@ -241,7 +241,7 @@ services:
         condition: service_completed_successfully
     restart: unless-stopped
 
-  # One-shot: fixes ownership of the log volumes and vendors the CrowdSec bouncer plugin (pinned commit)
+  # One-shot: creates the Traefik access log, fixes ownership of the log volumes and vendors the CrowdSec bouncer plugin (pinned commit)
   # so vw-traefik never needs internet access. Re-runs are no-ops once the pinned commit is in place.
   vw-init:
     image: alpine/git:v2.56.1@sha256:9715cfe170c5ace9f686bf65e325bca30296b8ad7ba20a910e4db2df17a224d5
@@ -249,7 +249,9 @@ services:
     command:
       - |
         chown ${PUID:-1029}:${PGID:-65536} /logs/vaultwarden
-        chown 65532:65532 /logs/traefik
+        # CrowdSec resolves its log glob only at startup, so the file must exist before it starts
+        touch /logs/traefik/access.log
+        chown 65532:65532 /logs/traefik /logs/traefik/access.log
         D=/plugins-local/src/github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin
         SHA=b520a677295f91e132c537ed3fad551465acebe0 # v1.8.5
         if [ "$$(git -C $$D rev-parse HEAD 2>/dev/null)" != "$$SHA" ]; then
