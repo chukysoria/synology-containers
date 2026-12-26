@@ -3,9 +3,11 @@ services:
   # Grafana - Visualization and dashboards
   grafana:
     image: grafana/grafana:13.4.1@sha256:5733544633c2af3000acf7cb689848aaa9a87f8562d15e3f27b3f0f1341263a7
+    cap_drop:
+      - ALL
     container_name: grafana
     networks:
-      - frontend
+      - grafana-frontend-net
       - grafana-db-net
     security_opt:
       - no-new-privileges:true
@@ -40,10 +42,11 @@ services:
     restart: unless-stopped
     labels:
       traefik.enable: true
+      traefik.docker.network: grafana-frontend-net
       traefik.http.routers.grafana-rtr.rule: Host(`grafana.${DOMAIN:-boulebar.duckdns.org}`)
 
 networks:
-  frontend:
+  grafana-frontend-net:
     external: true # Defined in networks.yaml
   grafana-db-net:
     external: true # Defined in networks.yaml

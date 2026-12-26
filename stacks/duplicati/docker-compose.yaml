@@ -2,6 +2,8 @@
 services:
   duplicati:
     image: lscr.io/linuxserver/duplicati:2.3.0@sha256:04de62478b16d7dc587c750272fb74424fb31ea9e0697473ac9273b6c5e0a7ad
+    security_opt:
+      - no-new-privileges:true
     environment:
       # General LinuServer.io
       PUID: ${PUID:-1029}
@@ -10,16 +12,17 @@ services:
       # Duplicati
       SETTINGS_ENCRYPTION_KEY: ${DUPLICATI_ENCRYPTION_KEY:?Duplicati Encryption Key}
     networks:
-      - frontend
+      - duplicati-frontend-net
     volumes:
       - ${BASE_PATH:-/volume2/docker/}duplicati:/config
       - ${BASE_PATH:-/volume2/docker/}duplicati:/backups
     labels:
       traefik.enable: true
+      traefik.docker.network: duplicati-frontend-net
       traefik.http.routers.duplicati-rtr.rule: Host(`duplicati.${DOMAIN:-boulebar.duckdns.org}`)
       traefik.http.routers.duplicati-rtr.middlewares: authentik@docker
     restart: unless-stopped
 
 networks:
-  frontend:
+  duplicati-frontend-net:
     external: true # Defined in networks.yaml

@@ -11,18 +11,28 @@
 **Now reverse proxying will start working as middleware is published**
 
 ## Networks
-Shared networks (used by more than one stack) are defined in `stacks/networks.yaml`; other stacks reference them with `external: true`. Networks used by a single stack are defined in that stack.
+Shared networks (used by more than one stack) are defined in `stacks/networks.yaml`; other stacks reference them with `external: true`. Networks used by a single stack are defined in that stack. There is no flat shared network: Traefik joins one `<app>-frontend-net` per app, so apps can't reach each other. *(internal)* networks have no internet access. Every routed service needs a `traefik.docker.network` label pointing at its frontend net.
 
 |Name|Subnet|Used by|
 |-|-|-|
-|frontend|172.18.0.0/16|everything routed by Traefik|
+|media-frontend-net|172.19.30.0/24|traefik, jellyfin, seerr, servarr, qbittorrent|
+|authentik-frontend-net|172.19.31.0/24|traefik, authentik|
+|portainer-frontend-net|172.19.32.0/24|traefik, portainer|
+|pgadmin-frontend-net|172.19.33.0/24|traefik, pgadmin|
+|codeserver-frontend-net|172.19.34.0/24|traefik, code-server|
+|adguard-frontend-net|172.19.35.0/24|traefik, adguard|
+|grocy-frontend-net|172.19.36.0/24|traefik, grocy|
+|duplicati-frontend-net|172.19.37.0/24|traefik, duplicati|
+|nodered-frontend-net|172.19.38.0/24|traefik, nodered|
+|immich-frontend-net|172.19.39.0/24|traefik, immich|
+|grafana-frontend-net|172.19.40.0/24|traefik, grafana|
 |macvlan *|192.168.1.0/24|adguard, traefik|
-|authentik-db-net|172.27.0.0/16|databases, authentik|
-|grafana-db-net|172.28.0.0/16|databases, monitoring|
-|firefly-db-net|172.29.0.0/16|databases, firefly|
+|authentik-db-net (internal)|172.27.0.0/16|databases, authentik|
+|grafana-db-net (internal)|172.28.0.0/16|databases, monitoring|
+|firefly-db-net (internal)|172.29.0.0/16|databases, firefly|
 |firefly-net|172.19.6.0/24|firefly core/importer|
 |firefly-frontend-net|192.168.32.0/20|traefik, firefly|
-|nodered-backend-net|192.168.48.0/20|nodered, firefly|
+|nodered-backend-net (internal)|192.168.48.0/20|nodered, firefly|
 |database|172.19.0.0/24|databases (own)|
 
 **\* Macvlan network - IP Range: 192.168.1.48/28**

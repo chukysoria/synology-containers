@@ -2,6 +2,8 @@
 services:
   grocy:
     image: lscr.io/linuxserver/grocy:v4.8.0-ls355@sha256:59ccbca5983fa1dd2d1a2c4cd5fdd9c9bebbbd0fd4a6caa06aa1588547fb7bc4
+    security_opt:
+      - no-new-privileges:true
     environment:
       # General LinuxServer.io
       PUID: ${PUID:-1029}
@@ -10,7 +12,7 @@ services:
     volumes:
       - ${BASE_PATH:-/volume2/docker/}grocy:/config
     networks:
-      - frontend
+      - grocy-frontend-net
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "nc", "-z", "localhost", "80"]
@@ -21,11 +23,12 @@ services:
       # start_interval: 5s
     labels:
       traefik.enable: true
+      traefik.docker.network: grocy-frontend-net
       traefik.http.routers.grocy-rtr.rule: Host(`grocy.${DOMAIN:-boulebar.duckdns.org}`)
       traefik.http.routers.grocy-rtr.middlewares: authentik@docker
       traefik.http.routers.grocy-api-rtr.rule: Host(`grocy-api.${DOMAIN:-boulebar.duckdns.org}`) && PathPrefix(`/api`)
 
 
 networks:
-  frontend:
+  grocy-frontend-net:
     external: true # Defined in networks.yaml

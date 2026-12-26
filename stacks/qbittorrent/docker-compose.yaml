@@ -33,9 +33,11 @@ services:
 
   qbittorrent:
     image: lscr.io/linuxserver/qbittorrent:5.1.4-r3-ls453@sha256:c9990949e968e99333f47f49da7d16e81ba6e1469c8c46807a65b984c9e8b6ff
+    security_opt:
+      - no-new-privileges:true
     #network_mode: "container:gluetun"
     networks:
-      - frontend
+      - media-frontend-net
     ports:
       - 6881:6881
       - 6881:6881/udp
@@ -59,6 +61,7 @@ services:
       # start_interval: 5s
     labels:
       traefik.enable: true
+      traefik.docker.network: media-frontend-net
       traefik.http.routers.qbit-rtr.rule: Host(`qbit.${DOMAIN:-boulebar.duckdns.org}`)
       traefik.http.routers.qbit-rtr.service: qbit-svc
       traefik.http.services.qbit-svc.loadbalancer.server.port: 8080
@@ -75,7 +78,7 @@ services:
       - ${BASE_PATH:-/volume2/docker/}unpackerr:/config
       - /volume2/video/torrents:/media/video/torrents
     networks:
-      - frontend
+      - media-frontend-net
     security_opt:
       - no-new-privileges:true
     healthcheck:
@@ -88,5 +91,5 @@ services:
     restart: unless-stopped
 
 networks:
-  frontend:
+  media-frontend-net:
     external: true # Defined in networks.yaml

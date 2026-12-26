@@ -6,6 +6,8 @@ services:
   code-server:
     image: lscr.io/linuxserver/code-server:4.151.0-ls386@sha256:79319c17d3ff708aa444eab426651e9979a768388c7e911ea7efb56bc096ac7b
     environment:
+      # Docker API through the read-only socket proxy (no direct docker.sock access)
+      DOCKER_HOST: tcp://docker-socket-proxy:2375
       # General LinuxServer.io
       PUID: ${PUID:-1029}
       PGID: ${PGID:-65536}
@@ -29,13 +31,17 @@ services:
       - ${BASE_PATH:-/volume2/docker/}codeserver:/config
       - ${BASE_PATH:-/volume2/docker/}:${BASE_PATH:-/volume2/docker/}
       - ts_code-server:/tsconfig
-      - /var/run/docker.sock:/var/run/docker.sock:ro
       - ${BASE_PATH:-/volume2/docker/}codeserver/custom-cont-init.d:/custom-cont-init.d:ro
     networks:
-      - frontend
+      - codeserver-frontend-net
+      - docker-api
+    depends_on:
+      docker-socket-proxy:
+        condition: service_healthy
     restart: unless-stopped
     labels:
       traefik.enable: true
+      traefik.docker.network: codeserver-frontend-net
       traefik.http.routers.vscode-rtr.rule: Host(`vscode.${DOMAIN:-boulebar.duckdns.org}`)
       traefik.http.routers.vscode-rtr.middlewares: authentik@docker
     healthcheck:
@@ -46,6 +52,39 @@ services:
       start_period: 2m
       # start_interval: 5s
 
+  # Read-only, filtered Docker API for code-server (list/inspect/logs only; no create/start/stop/exec).
+  # Separate from Traefik's proxy so each consumer has its own allow-list and network.
+  docker-socket-proxy:
+    image: tecnativa/docker-socket-proxy:v0.5.0@sha256:1f5038b54f06c3e18422902cf00ba21803d1c97805aae032e5e6673d532d3459
+    networks:
+      - docker-api
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    environment:
+      CONTAINERS: 1
+      IMAGES: 1
+      NETWORKS: 1
+      VOLUMES: 1
+      EVENTS: 1
+      INFO: 1
+      VERSION: 1
+      POST: 0
+    read_only: true
+    tmpfs:
+      - /run
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 2375"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
 networks:
-  frontend:
+  docker-api:
+    internal: true # code-server <-> proxy only
+  codeserver-frontend-net:
     external: true # Defined in networks.yaml

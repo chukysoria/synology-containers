@@ -17,6 +17,8 @@ configs:
 services:
   jellyfin:
     image: lscr.io/linuxserver/jellyfin:12.4ubu2604-ls65@sha256:fde80fd0b765cc26d60ae1d61ad33c486c04c76a2f1bce0eb9abacd1febf4448
+    security_opt:
+      - no-new-privileges:true
     environment:
       # General LinuxServer.io
       PUID: ${PUID:-1029}
@@ -25,7 +27,7 @@ services:
       # Jellyfin
       JELLYFIN_PublishedServerUrl: "https://jellyfin.${DOMAIN:-boulebar.duckdns.org}"
     networks:
-      - frontend
+      - media-frontend-net
     volumes:
       - ${BASE_PATH:-/volume2/docker/}jellyfin:/config:rw
       - /volume2/music:/media/music
@@ -39,6 +41,7 @@ services:
       start_period: 2m
     labels:
       traefik.enable: true
+      traefik.docker.network: media-frontend-net
       # Routers
       traefik.http.routers.jellyfin-rtr.rule: Host(`jellyfin.${DOMAIN:-boulebar.duckdns.org}`)
       traefik.http.routers.jellyfin-rtr.service: jellyfin-svc
@@ -67,13 +70,15 @@ services:
     volumes:
       - ts_jellyfin:/var/lib/tailscale
     networks:
-      - frontend
+      - media-frontend-net
     depends_on:
       - jellyfin
     restart: unless-stopped
 
   seerr:
     image: ghcr.io/seerr-team/seerr:v3.5.2@sha256:aadee014b40e28cf9aa4928bc9d1183a6eb08f8c44d543cddc9efdcb16549be2
+    security_opt:
+      - no-new-privileges:true
     init: true
     container_name: seerr
     user: ${PUID:-1029}:${PGID:-65536} # Seerr ignores PUID/PGID
@@ -82,7 +87,7 @@ services:
     volumes:
       - ${BASE_PATH:-/volume2/docker/}jellyseerr:/app/config
     networks:
-      - frontend
+      - media-frontend-net
     healthcheck:
       test: ["CMD", "nc", "-z", "localhost", "5055"]
       interval: 30s
@@ -92,9 +97,10 @@ services:
       # start_interval: 5s
     labels:
       traefik.enable: true
+      traefik.docker.network: media-frontend-net
       traefik.http.routers.seerr-rtr.rule: Host(`seerr.${DOMAIN:-boulebar.duckdns.org}`)    
     restart: unless-stopped
 
 networks:
-  frontend:
+  media-frontend-net:
     external: true # Defined in networks.yaml

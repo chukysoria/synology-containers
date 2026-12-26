@@ -13,9 +13,11 @@ services:
   immich-server:
     container_name: immich_server
     image: ghcr.io/immich-app/immich-server:v4.0.1@sha256:f77527b0defb6cb2a031913d654664096258383d80888cae77c15661b9593907
+    security_opt:
+      - no-new-privileges:true
     networks:
       - immich-internal
-      - frontend
+      - immich-frontend-net
     volumes:
       # Do not edit the next line. If you want to change the media storage location on your system, edit the value of UPLOAD_LOCATION in the .env file
       - ${UPLOAD_LOCATION}:/data
@@ -31,14 +33,18 @@ services:
       disable: false
     labels:
       traefik.enable: true
+      traefik.docker.network: immich-frontend-net
       traefik.http.routers.immich.rule: Host(`immich.${DOMAIN:-boulebar.duckdns.org}`)
       traefik.http.services.immich.loadbalancer.server.port: 2283
 
   immich-machine-learning:
     container_name: immich_machine_learning
     image: ghcr.io/immich-app/immich-machine-learning:v4.0.1@sha256:0d8d2f2fcb6da353f4b1ed033300f96748b4a22153bea0d7c47f95053637ccc5
+    security_opt:
+      - no-new-privileges:true
     networks:
       - immich-internal
+      - immich-egress # downloads models on first use
     volumes:
       - model-cache:/cache
     env_file:
@@ -50,6 +56,8 @@ services:
   redis:
     container_name: immich_redis
     image: docker.io/valkey/valkey:9@sha256:4f4df4329a2987d49cc51196136f523cbba2f8bd331cca23a7d85ca058e2d28d
+    security_opt:
+      - no-new-privileges:true
     networks:
       - immich-internal
     healthcheck:
@@ -59,6 +67,8 @@ services:
   database:
     container_name: immich_postgres
     image: ghcr.io/immich-app/postgres:19-vectorchord1.5.0@sha256:a1c18549fff597b92a7b7dbe25aac3f0a284195b2ca49d89a5fb15a1a226e0c3
+    security_opt:
+      - no-new-privileges:true
     environment:
       POSTGRES_PASSWORD: ${DB_PASSWORD}
       POSTGRES_USER: ${DB_USERNAME}
@@ -108,5 +118,7 @@ volumes:
   immich-cache:
 networks:
   immich-internal:
-  frontend:
+    internal: true # server <-> db/redis/ml only
+  immich-egress:
+  immich-frontend-net:
     external: true # Defined in networks.yaml

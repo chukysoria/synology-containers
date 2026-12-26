@@ -2,11 +2,13 @@
 services:
   adguardhome:
     image: adguard/adguardhome:v1.0.3@sha256:3b4649c9b1488ba0f4aca57c9a054bf70af1d712d34accd061c7d6fb7e450eb5
+    security_opt:
+      - no-new-privileges:true
     volumes:
       - ${BASE_PATH:-/volume2/docker/}adguard/conf:/opt/adguardhome/conf:uid=${PUID:-1029},gid=${PGID:-65536}
       - ${BASE_PATH:-/volume2/docker/}adguard/work:/opt/adguardhome/work:uid=${PUID:-1029},gid=${PGID:-65536}
     networks:
-      frontend:
+      adguard-frontend-net:
       macvlan:
         ipv4_address: 192.168.1.50
     restart: unless-stopped
@@ -19,14 +21,14 @@ services:
       # start_interval: 5s
     labels:
       traefik.enable: true
-      traefik.docker.network: frontend
+      traefik.docker.network: adguard-frontend-net
       traefik.http.routers.adguard-rtr.rule: Host(`adguard.${DOMAIN:-boulebar.duckdns.org}`)
       traefik.http.routers.adguard-rtr.service: adguard-svc
       traefik.http.routers.adguard-rtr.middlewares: authentik@docker
       traefik.http.services.adguard-svc.loadbalancer.server.port: 80
 
 networks:
-  frontend:
+  adguard-frontend-net:
     external: true # Defined in networks.yaml
   macvlan:
     external: true # Defined in networks.yaml

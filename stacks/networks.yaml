@@ -6,7 +6,8 @@
 # Networks used by a single stack (e.g. immich-internal, vaultwarden-*, traefik socket-proxy,
 # database) are NOT defined here: they live in that stack's own compose file.
 #
-# Subnets match the networks currently running on the NAS so they can be adopted as-is.
+# Pre-existing networks keep their current subnets so they can be adopted as-is; the *-frontend-net ones
+# are new (pinned /24s in 172.19.30-40.0). Networks marked `internal: true` have no internet access.
 name: networks
 
 services:
@@ -17,7 +18,17 @@ services:
     command: ["true"]
     restart: "no"
     networks:
-      - frontend
+      - media-frontend-net
+      - authentik-frontend-net
+      - portainer-frontend-net
+      - pgadmin-frontend-net
+      - codeserver-frontend-net
+      - adguard-frontend-net
+      - grocy-frontend-net
+      - duplicati-frontend-net
+      - nodered-frontend-net
+      - immich-frontend-net
+      - grafana-frontend-net
       - macvlan
       - authentik-db-net
       - grafana-db-net
@@ -27,13 +38,74 @@ services:
       - nodered-backend-net
 
 networks:
-  # Reverse-proxy network: anything routed by Traefik joins this one.
-  frontend:
-    name: frontend
+  # Reverse-proxy side: one network per app (media apps share one, since they talk to each other).
+  # Traefik joins all of them; apps only see Traefik, never each other.
+  media-frontend-net:
+    name: media-frontend-net
     ipam:
       config:
-        - subnet: 172.18.0.0/16
-          gateway: 172.18.0.1
+        - subnet: 172.19.30.0/24
+          gateway: 172.19.30.1
+  authentik-frontend-net:
+    name: authentik-frontend-net
+    ipam:
+      config:
+        - subnet: 172.19.31.0/24
+          gateway: 172.19.31.1
+  portainer-frontend-net:
+    name: portainer-frontend-net
+    ipam:
+      config:
+        - subnet: 172.19.32.0/24
+          gateway: 172.19.32.1
+  pgadmin-frontend-net:
+    name: pgadmin-frontend-net
+    ipam:
+      config:
+        - subnet: 172.19.33.0/24
+          gateway: 172.19.33.1
+  codeserver-frontend-net:
+    name: codeserver-frontend-net
+    ipam:
+      config:
+        - subnet: 172.19.34.0/24
+          gateway: 172.19.34.1
+  adguard-frontend-net:
+    name: adguard-frontend-net
+    ipam:
+      config:
+        - subnet: 172.19.35.0/24
+          gateway: 172.19.35.1
+  grocy-frontend-net:
+    name: grocy-frontend-net
+    ipam:
+      config:
+        - subnet: 172.19.36.0/24
+          gateway: 172.19.36.1
+  duplicati-frontend-net:
+    name: duplicati-frontend-net
+    ipam:
+      config:
+        - subnet: 172.19.37.0/24
+          gateway: 172.19.37.1
+  nodered-frontend-net:
+    name: nodered-frontend-net
+    ipam:
+      config:
+        - subnet: 172.19.38.0/24
+          gateway: 172.19.38.1
+  immich-frontend-net:
+    name: immich-frontend-net
+    ipam:
+      config:
+        - subnet: 172.19.39.0/24
+          gateway: 172.19.39.1
+  grafana-frontend-net:
+    name: grafana-frontend-net
+    ipam:
+      config:
+        - subnet: 172.19.40.0/24
+          gateway: 172.19.40.1
 
   macvlan:
     name: macvlan
@@ -51,18 +123,21 @@ networks:
   # Database access, one per consumer so each app only reaches its own DB
   authentik-db-net:
     name: authentik-db-net
+    internal: true # backend only, no internet access
     ipam:
       config:
         - subnet: 172.27.0.0/16
           gateway: 172.27.0.1
   grafana-db-net:
     name: grafana-db-net
+    internal: true # backend only, no internet access
     ipam:
       config:
         - subnet: 172.28.0.0/16
           gateway: 172.28.0.1
   firefly-db-net:
     name: firefly-db-net
+    internal: true # backend only, no internet access
     ipam:
       config:
         - subnet: 172.29.0.0/16
@@ -85,6 +160,7 @@ networks:
   # Shared between nodered and firefly core
   nodered-backend-net:
     name: nodered-backend-net
+    internal: true # backend only, no internet access
     ipam:
       config:
         - subnet: 192.168.48.0/20
