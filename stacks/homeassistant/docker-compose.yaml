@@ -1,0 +1,357 @@
+---
+# Home Assistant (running in a VM on the same NAS) exposed through Tailscale Funnel, via a dedicated Traefik:
+#
+#   Internet -> Funnel (ha.<tailnet>.ts.net:443) -> ha-tailscale -> ha-traefik:8444 -> HA VM :8123
+#   Tailnet  -> ha.<tailnet>.ts.net:8443 (tailnet-only, NOT funnel) -> ha-traefik:8445 -> HA VM :8123
+#
+# Same pattern as stacks/vaultwarden (see it for the rationale); differences:
+#   - The backend is the HA VM on the LAN, not a container, so ha-traefik also joins `ha-backend`
+#     (a bridge with egress, NATed to the LAN). Only ha-traefik is attached to it.
+#   - HA has no /admin path to hide, so the Funnel router only filters on host.
+#   - CrowdSec only sees the Traefik access log. HA answers a bad password with HTTP 200 (error form),
+#     so brute force is NOT visible there: HA's own ip_ban (configuration.yaml) plus the tight rate
+#     limit on the auth endpoints below cover that. Feed home-assistant.log to CrowdSec later if wanted.
+#
+# Home Assistant side (configuration.yaml on the VM):
+#   http:
+#     use_x_forwarded_for: true
+#     trusted_proxies:
+#       - <NAS LAN IP>   # ha-traefik reaches the VM through NAT, so HA sees the NAS address.
+#                        # If HA logs "untrusted proxy <ip>", trust that <ip> instead.
+#     ip_ban_enabled: true
+#     login_attempts_threshold: 5
+#
+# Required env vars (Portainer): TAILSCALE_AUTHKEY (existing), CROWDSEC_BOUNCER_KEY
+# (new, any random string, e.g. `openssl rand -hex 32`) and HA_BACKEND_URL (e.g. http://192.168.1.20:8123).
+# Tag the node (ha) in the Tailscale admin console and give it an ACL that reaches nothing else.
+
+volumes:
+  ts_homeassistant: # Tailscale state of node "ha"
+  ha_logs_traefik:
+  ha_traefik_plugins:
+  ha_crowdsec_config:
+  ha_crowdsec_data:
+
+configs:
+  ha_ts_serve:
+    # :443 is published to the internet (Funnel); :8443 has no AllowFunnel entry, so it is tailnet-only.
+    content: |
+      {
+        "TCP": {"443": {"HTTPS": true}, "8443": {"HTTPS": true}},
+        "Web": {
+          "$${TS_CERT_DOMAIN}:443": {
+            "Handlers": {"/": {"Proxy": "http://ha-traefik:8444"}}
+          },
+          "$${TS_CERT_DOMAIN}:8443": {
+            "Handlers": {"/": {"Proxy": "http://ha-traefik:8445"}}
+          }
+        },
+        "AllowFunnel": {"$${TS_CERT_DOMAIN}:443": true}
+      }
+
+  ha_crowdsec_acquis:
+    content: |
+      filenames:
+        - /var/log/traefik/*.log # globs: the files may not exist yet when CrowdSec starts
+      labels:
+        type: traefik
+
+  ha_traefik_static:
+    content: |
+      global:
+        checkNewVersion: false
+        sendAnonymousUsage: false
+      log:
+        level: INFO
+      accessLog:
+        filePath: /var/log/traefik/access.log
+        format: json
+        filters:
+          statusCodes:
+            - "400-599" # keeps the file small; this is what CrowdSec scenarios need
+        fields:
+          defaultMode: keep
+          headers:
+            defaultMode: drop
+            names:
+              X-Forwarded-For: keep
+              Tailscale-Ingress-Src: keep
+              User-Agent: keep
+      ping:
+        entryPoint: ping
+      experimental:
+        localPlugins:
+          crowdsec-bouncer-traefik-plugin:
+            moduleName: github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin
+      providers:
+        file:
+          filename: /etc/traefik/dynamic.yml
+          watch: false
+      entryPoints:
+        ping:
+          address: ":8082"
+          http:
+            aliasHeadersStrategy: delete
+        # Internet-facing (Funnel). Only routers explicitly attached to "funnel" are reachable.
+        funnel:
+          address: ":8444"
+          forwardedHeaders:
+            trustedIPs:
+              - 172.19.22.10/32 # ha-tailscale, the only peer allowed to set X-Forwarded-*
+          http:
+            aliasHeadersStrategy: delete
+            encodedCharacters:
+              allowEncodedSlash: false
+              allowEncodedBackSlash: false
+              allowEncodedNullCharacter: false
+              allowEncodedSemicolon: false
+              allowEncodedPercent: false
+              allowEncodedQuestionMark: false
+              allowEncodedHash: false
+          transport:
+            respondingTimeouts:
+              readTimeout: 300s
+              idleTimeout: 180s
+        # Tailnet-only access (phones on Tailscale). Not published by Funnel.
+        tailnet:
+          address: ":8445"
+          forwardedHeaders:
+            trustedIPs:
+              - 172.19.22.10/32
+          http:
+            aliasHeadersStrategy: delete
+            encodedCharacters:
+              allowEncodedSlash: false
+              allowEncodedBackSlash: false
+              allowEncodedNullCharacter: false
+              allowEncodedSemicolon: false
+              allowEncodedPercent: false
+              allowEncodedQuestionMark: false
+              allowEncodedHash: false
+
+  ha_traefik_dynamic:
+    content: |
+      http:
+        routers:
+          ha-funnel:
+            entryPoints: [funnel]
+            priority: 100
+            rule: HostRegexp(`^ha\.[a-z0-9-]+\.ts\.net$$`)
+            middlewares: [ha-crowdsec, ha-inflight, ha-ratelimit, ha-headers]
+            service: homeassistant
+          # Credential-handling endpoints get a much tighter rate limit.
+          ha-funnel-auth:
+            entryPoints: [funnel]
+            priority: 200
+            rule: >-
+              HostRegexp(`^ha\.[a-z0-9-]+\.ts\.net$$`) &&
+              (PathPrefix(`/auth/`) || Path(`/api/onboarding`) || PathPrefix(`/api/onboarding/`))
+            middlewares: [ha-crowdsec, ha-inflight, ha-ratelimit-auth, ha-headers]
+            service: homeassistant
+          # Tailnet-only: same app, no CrowdSec/rate limits (already authenticated by the tailnet).
+          ha-tailnet:
+            entryPoints: [tailnet]
+            rule: HostRegexp(`^ha\.[a-z0-9-]+\.ts\.net$$`)
+            middlewares: [ha-headers]
+            service: homeassistant
+
+        middlewares:
+          # Bans decided by CrowdSec (stream mode: decisions are cached and refreshed every 60s).
+          ha-crowdsec:
+            plugin:
+              crowdsec-bouncer-traefik-plugin:
+                enabled: true
+                crowdsecMode: stream
+                crowdsecLapiScheme: http
+                crowdsecLapiHost: ha-crowdsec:8080
+                crowdsecLapiKey: ${CROWDSEC_BOUNCER_KEY}
+                updateIntervalSeconds: 60
+                defaultDecisionSeconds: 60
+                forwardedHeadersTrustedIPs:
+                  - 172.19.22.10/32
+                logLevel: INFO
+          # Limits are per client IP = rightmost X-Forwarded-For entry (added by the trusted sidecar).
+          # The HA frontend fires many requests on load and keeps a websocket open, so be generous.
+          ha-ratelimit:
+            rateLimit:
+              average: 50
+              burst: 200
+              period: 1s
+              sourceCriterion:
+                ipStrategy:
+                  depth: 1
+          ha-ratelimit-auth:
+            rateLimit:
+              average: 20
+              burst: 10
+              period: 1m
+              sourceCriterion:
+                ipStrategy:
+                  depth: 1
+          ha-inflight:
+            inFlightReq:
+              amount: 50
+              sourceCriterion:
+                ipStrategy:
+                  depth: 1
+          ha-headers:
+            headers:
+              stsSeconds: 31536000
+              contentTypeNosniff: true
+              referrerPolicy: same-origin
+              permissionsPolicy: "geolocation=(), microphone=(), payment=(), usb=()"
+              customResponseHeaders:
+                Server: ""
+                X-Powered-By: ""
+              # No frameDeny: HA dashboards are commonly embedded (e.g. in the companion app webviews).
+
+        services:
+          homeassistant:
+            loadBalancer:
+              servers:
+                - url: ${HA_BACKEND_URL:?Home Assistant VM URL, e.g. http://192.168.1.20:8123}
+
+services:
+  # One-shot: fixes ownership of the log volume and vendors the CrowdSec bouncer plugin (pinned commit)
+  # so the plugin is never downloaded by ha-traefik. Re-runs are no-ops once the pinned commit is in place.
+  ha-init:
+    image: alpine/git:v2.56.1@sha256:9715cfe170c5ace9f686bf65e325bca30296b8ad7ba20a910e4db2df17a224d5
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        chown 65532:65532 /logs/traefik
+        D=/plugins-local/src/github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin
+        SHA=b520a677295f91e132c537ed3fad551465acebe0 # v1.8.5
+        if [ "$$(git -C $$D rev-parse HEAD 2>/dev/null)" != "$$SHA" ]; then
+          rm -rf $$D
+          mkdir -p $$(dirname $$D)
+          git clone --quiet --branch v1.8.5 --depth 1 https://github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin $$D
+          [ "$$(git -C $$D rev-parse HEAD)" = "$$SHA" ]
+        fi
+        chmod -R a+rX /plugins-local
+    volumes:
+      - ha_logs_traefik:/logs/traefik
+      - ha_traefik_plugins:/plugins-local
+    networks:
+      - ha-egress
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+    security_opt:
+      - no-new-privileges:true
+    restart: "no"
+
+  # Reads the Traefik log, decides bans, pulls community blocklists.
+  ha-crowdsec:
+    image: crowdsecurity/crowdsec:v1.8.3@sha256:37c8e8120838a18e1e27e1cd175764018143121972f3934ae801129fcc3c3c42
+    environment:
+      TZ: ${TZ:-Europe/Madrid}
+      COLLECTIONS: crowdsecurity/traefik crowdsecurity/http-cve crowdsecurity/base-http-scenarios
+      # Registers the bouncer used by the Traefik plugin (same key is given to the plugin in ha_traefik_dynamic)
+      BOUNCER_KEY_traefik: ${CROWDSEC_BOUNCER_KEY:?CrowdSec bouncer key (openssl rand -hex 32)}
+    configs:
+      - source: ha_crowdsec_acquis
+        target: /etc/crowdsec/acquis.yaml
+    volumes:
+      - ha_crowdsec_config:/etc/crowdsec
+      - ha_crowdsec_data:/var/lib/crowdsec/data
+      - ha_logs_traefik:/var/log/traefik:ro
+    networks:
+      - ha-internal # LAPI for ha-traefik
+      - ha-egress # hub, community blocklists
+    security_opt:
+      - no-new-privileges:true
+    # Traefik waits for this: the bouncer plugin needs the LAPI up to load decisions at startup
+    healthcheck:
+      test: ["CMD", "cscli", "lapi", "status"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 90s # first start installs the hub collections
+    depends_on:
+      ha-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  # Dedicated Traefik: only reachable from ha-tailscale, no Docker socket, no other routes.
+  # ha-backend is only there to reach the HA VM (it is a normal bridge, so keep the config minimal).
+  ha-traefik:
+    image: traefik:v3.8.3@sha256:1b619d8d1a5b81c0669c88bb131d09e8fbf578f5105e6d4bc516121ef7db0a09
+    user: "65532:65532"
+    networks:
+      - ha-internal
+      - ha-backend
+    configs:
+      - source: ha_traefik_static
+        target: /etc/traefik/traefik.yml
+      - source: ha_traefik_dynamic
+        target: /etc/traefik/dynamic.yml
+    volumes:
+      - ha_logs_traefik:/var/log/traefik:rw
+      - ha_traefik_plugins:/plugins-local:ro
+    # No read_only: Compose copies inline `configs` into the container filesystem at create time.
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    depends_on:
+      ha-init:
+        condition: service_completed_successfully
+      ha-crowdsec:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Funnel / tailnet entry point.
+  ha-tailscale:
+    image: tailscale/tailscale:v1.106.6@sha256:b6f00ab1c0a8423591e587847c58ac21f64c043fc644a161a7f85791dbd94f45
+    environment:
+      TS_AUTHKEY: ${TAILSCALE_AUTHKEY:?Tailscale Authorization key}
+      TS_HOSTNAME: ha
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: true
+      TS_SERVE_CONFIG: /config/serve.json
+    configs:
+      - source: ha_ts_serve
+        target: /config/serve.json
+    volumes:
+      - ts_homeassistant:/var/lib/tailscale
+    networks:
+      ha-internal:
+        ipv4_address: 172.19.22.10 # must match forwardedHeaders.trustedIPs above
+      ha-egress:
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      ha-traefik:
+        condition: service_healthy
+    restart: unless-stopped
+
+networks:
+  # No egress: Traefik lives here together with the sidecar and CrowdSec's LAPI.
+  ha-internal:
+    name: ha-internal
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.19.22.0/24
+  # Outbound-capable network for the sidecar (Tailscale control plane) and CrowdSec (hub/blocklists).
+  ha-egress:
+    name: ha-egress
+    ipam:
+      config:
+        - subnet: 172.19.23.0/24
+  # Only ha-traefik: path to the HA VM on the LAN (NATed). Fixed subnet so firewall rules can target it.
+  ha-backend:
+    name: ha-backend
+    ipam:
+      config:
+        - subnet: 172.19.24.0/24

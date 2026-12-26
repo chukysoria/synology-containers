@@ -9,6 +9,7 @@
 4. databases: needed as backend for other containers
 5. Authentik: Authentication, and middleware.
 **Now reverse proxying will start working as middleware is published**
+6. homeassistant: self-contained (own Traefik + CrowdSec + Tailscale Funnel sidecar), only needs the HA VM URL; no dependency on the main Traefik
 
 ## Networks
 Shared networks (used by more than one stack) are defined in `stacks/networks.yaml`; other stacks reference them with `external: true`. Networks used by a single stack are defined in that stack. There is no flat shared network: Traefik joins one `<app>-frontend-net` per app, so apps can't reach each other. *(internal)* networks have no internet access. Every routed service needs a `traefik.docker.network` label pointing at its frontend net.
@@ -34,5 +35,8 @@ Shared networks (used by more than one stack) are defined in `stacks/networks.ya
 |firefly-frontend-net|192.168.32.0/20|traefik, firefly|
 |nodered-backend-net (internal)|192.168.48.0/20|nodered, firefly|
 |database|172.19.0.0/24|databases (own)|
+|ha-internal (internal)|172.19.22.0/24|homeassistant (own): tailscale, traefik, crowdsec|
+|ha-egress|172.19.23.0/24|homeassistant (own): tailscale, crowdsec|
+|ha-backend|172.19.24.0/24|homeassistant (own): traefik -> HA VM|
 
 **\* Macvlan network - IP Range: 192.168.1.48/28**
