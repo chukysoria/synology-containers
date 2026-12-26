@@ -261,6 +261,11 @@ services:
       - ha_crowdsec_config:/etc/crowdsec
       - ha_crowdsec_data:/var/lib/crowdsec/data
       - ha_logs_traefik:/var/log/traefik:ro
+      # Alert notifications (HA webhook). Kept outside git because the webhook URL is a secret.
+      # Both files must exist BEFORE deploying (a missing bind source becomes a directory) and be
+      # owned by root and not group/world-writable, or CrowdSec refuses to load the plugin config.
+      - ${BASE_PATH:-/volume2/docker/}crowdsec/notifications/http.yaml:/etc/crowdsec/notifications/http.yaml:ro
+      - ${BASE_PATH:-/volume2/docker/}crowdsec/profiles.yaml:/etc/crowdsec/profiles.yaml:ro
     networks:
       - ha-internal # LAPI for ha-traefik
       - ha-egress # hub, community blocklists
