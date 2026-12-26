@@ -88,6 +88,8 @@ services:
     environment:
       PGADMIN_DEFAULT_EMAIL: ${PGADMIN_USER:-user@domain.com}
       PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:?PGAdmin password required}
+      # Unprivileged port: on port 80 the entrypoint runs `sudo setcap`, which no-new-privileges blocks
+      PGADMIN_LISTEN_PORT: 8080
     volumes:
       - pgadmin:/var/lib/pgadmin
       - ${BASE_PATH:-/volume2/docker/}databases/pgadmin/config_local.py:/pgadmin4/config_local.py
@@ -96,7 +98,7 @@ services:
       - database
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "wget", "-O", "-", "http://localhost:80/misc/ping"]
+      test: ["CMD", "wget", "-O", "-", "http://localhost:8080/misc/ping"]
       start_period: 2m
       interval: 30s
       retries: 5
@@ -106,6 +108,7 @@ services:
       traefik.enable: true
       traefik.docker.network: pgadmin-frontend-net
       traefik.http.routers.pgadmin-rtr.rule: Host(`pgadmin.${DOMAIN:-boulebar.duckdns.org}`)
+      traefik.http.services.pgadmin-svc.loadbalancer.server.port: 8080
 
 volumes:
   pgadmin:
