@@ -410,6 +410,9 @@ services:
       TITLE: Firefox
     volumes:
       - ${BASE_PATH:-/volume2/docker/}selkies-firefox/config:/config
+    # TEMPORARY (debug): direct LAN access that bypasses Funnel/Traefik/Authentik, NO AUTH. Remove after testing.
+    ports:
+      - 192.168.1.6:3001:3001
     shm_size: 1gb # Firefox crashes on tabs with the default 64 MB
     networks:
       - sel-internal # Traefik only (internal network)
