@@ -17,7 +17,7 @@ services:
       AUTHENTIK_POSTGRESQL__PASSWORD: ${PG_PASS}
       AUTHENTIK_SECRET_KEY: ${AUTHENTIK_SECRET_KEY}
       AUTHENTIK_ERROR_REPORTING__ENABLED: false
-      AUTHENTIK_COOKIE_DOMAIN: ${DOMAIN:-boulebar.duckdns.org}
+     # AUTHENTIK_COOKIE_DOMAIN: ${DOMAIN:-boulebar.duckdns.org}
     volumes:
       - ${BASE_PATH:-/volume2/docker/}authentik/data:/data
       - ${BASE_PATH:-/volume2/docker/}authentik/custom-templates:/templates
