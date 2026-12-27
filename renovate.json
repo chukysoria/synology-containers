@@ -25,6 +25,16 @@
       ]
     },
     {
+      "description": "6.7.24 breaks webhooks on PostgreSQL (firefly-iii#13562); remove once a fixed release ships",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "fireflyiii/core"
+      ],
+      "allowedVersions": "!/^version-6\\.7\\.24$/"
+    },
+    {
       "matchDatasources": [
         "docker"
       ],
