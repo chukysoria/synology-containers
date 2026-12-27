@@ -260,7 +260,7 @@ services:
   # One-shot: creates the access log, fixes ownership of the log volume and vendors the CrowdSec bouncer plugin (pinned commit)
   # so the plugin is never downloaded by sel-traefik. Re-runs are no-ops once the pinned commit is in place.
   sel-init:
-    image: alpine/git:v2.56.1@sha256:9715cfe170c5ace9f686bf65e325bca30296b8ad7ba20a910e4db2df17a224d5
+    image: alpine/git:v2.56.1@sha256:6b1d697616ee661cada7b2eb3e46202087ccb6aa14cdee2b316b3cf0f2930d06
     entrypoint: ["sh", "-ec"]
     command:
       - |
