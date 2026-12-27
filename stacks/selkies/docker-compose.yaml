@@ -159,6 +159,16 @@ configs:
             middlewares: [sel-crowdsec, sel-inflight, sel-ratelimit, sel-headers, sel-authentik]
             service: selkies
           # Authentik login flow, whitelisted paths only. Everything else on :8443 is a 404 (no catch-all router).
+          # Static assets: the login page pulls dozens of files, so they get the normal (generous) limit.
+          sel-idp-static:
+            entryPoints: [idp]
+            priority: 200
+            rule: >-
+              HostRegexp(`^browser\.[a-z0-9-]+\.ts\.net$$`) &&
+              (PathPrefix(`/static/`) || PathPrefix(`/media/`))
+            middlewares: [sel-crowdsec, sel-inflight, sel-ratelimit, sel-headers]
+            service: authentik
+          # Credential-handling flow endpoints: tight limit.
           sel-idp:
             entryPoints: [idp]
             priority: 100
@@ -166,7 +176,6 @@ configs:
               HostRegexp(`^browser\.[a-z0-9-]+\.ts\.net$$`) &&
               (PathPrefix(`/if/flow/`) || PathPrefix(`/api/v3/flows/`) ||
                Path(`/api/v3/root/config/`) || Path(`/api/v3/core/brands/current/`) ||
-               PathPrefix(`/static/`) || PathPrefix(`/media/`) ||
                Path(`/application/o/authorize/`))
             middlewares: [sel-crowdsec, sel-inflight, sel-ratelimit-auth, sel-headers]
             service: authentik
@@ -210,7 +219,7 @@ configs:
                   depth: 1
           sel-ratelimit-auth:
             rateLimit:
-              average: 30
+              average: 60
               burst: 60
               period: 1m
               sourceCriterion:
