@@ -419,6 +419,9 @@ services:
       - sel-browser # outbound internet
     security_opt:
       - no-new-privileges:true
+      # GTK's glycin image loader sandboxes itself with bubblewrap (namespaces), which Docker's default seccomp profile blocks;
+      # without it Firefox aborts on startup ("Loader process exited early", Gtk:ERROR image-missing.svg).
+      - seccomp:unconfined
     healthcheck:
       test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/3000'"]
       interval: 30s
