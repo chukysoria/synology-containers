@@ -10,6 +10,7 @@
 5. Authentik: Authentication, and middleware.
 **Now reverse proxying will start working as middleware is published**
 6. homeassistant: self-contained (own Traefik + CrowdSec + Tailscale Funnel sidecar), only needs the HA VM URL; no dependency on the main Traefik
+7. selkies: remote Firefox on Funnel, self-contained like homeassistant, but needs Authentik (deploy order 5) and a proxy provider/outpost configured (see header of `stacks/selkies/docker-compose.yaml`)
 
 ## Networks
 Shared networks (used by more than one stack) are defined in `stacks/networks.yaml`; other stacks reference them with `external: true`. Networks used by a single stack are defined in that stack. There is no flat shared network: Traefik joins one `<app>-frontend-net` per app, so apps can't reach each other. *(internal)* networks have no internet access. Every routed service needs a `traefik.docker.network` label pointing at its frontend net.
@@ -38,5 +39,8 @@ Shared networks (used by more than one stack) are defined in `stacks/networks.ya
 |ha-internal (internal)|172.19.22.0/24|homeassistant (own): tailscale, traefik, crowdsec|
 |ha-egress|172.19.23.0/24|homeassistant (own): tailscale, crowdsec|
 |ha-backend|172.19.24.0/24|homeassistant (own): traefik -> HA VM|
+|sel-internal (internal)|172.19.25.0/24|selkies (own): tailscale, traefik, crowdsec, firefox|
+|sel-egress|172.19.26.0/24|selkies (own): tailscale, crowdsec|
+|sel-browser|172.19.27.0/24|selkies (own): firefox internet access|
 
 **\* Macvlan network - IP Range: 192.168.1.48/28**

@@ -1,0 +1,415 @@
+# Remote Firefox (Selkies) reachable from the internet through Tailscale Funnel, gated by the existing Authentik (MFA):
+#
+#   Internet -> Funnel :443  (browser.<tailnet>.ts.net)      -> sel-tailscale -> sel-traefik:8444 -> authentik forwardAuth -> selkies-firefox:3000
+#   Internet -> Funnel :8443 (browser.<tailnet>.ts.net:8443) -> sel-tailscale -> sel-traefik:8446 -> authentik-server:9000 (login-flow paths ONLY)
+#
+# Same pattern as stacks/homeassistant (dedicated Traefik + CrowdSec + Funnel sidecar, no dependency on the main Traefik).
+# Differences:
+#   - Auth is Authentik forward-auth (single application mode). The middleware is defined here in the file provider
+#     because `authentik@docker` only exists on the main Traefik. sel-traefik therefore also joins authentik-frontend-net
+#     (the only way to reach authentik-server:9000), which gives it outbound access; it has no Docker socket and no other routes.
+#   - The browser has to reach the IdP, so Authentik is published on Funnel :8443 but ONLY the paths the login flow needs.
+#     /if/admin/, /api/v3/core/*, etc. return 404 from the idp entry point.
+#   - selkies-firefox is on `sel-browser` (egress, so it can browse) and `sel-internal` (Traefik only). It can reach the LAN
+#     through the NAS NAT: block that with a DOCKER-USER rule for 172.19.27.0/24 -> 192.168.0.0/16 if you do not want it.
+#
+# === Authentik side (one-off, UI) ===
+# 1. Applications -> Providers -> Create "Proxy Provider", mode "Forward auth (single application)":
+#      External host: https://browser.<tailnet>.ts.net
+# 2. Create an Application using that provider; bind a group/policy so only you can open it.
+# 3. Outposts -> authentik Embedded Outpost -> add the application. In its configuration set
+#      authentik_host: https://browser.<tailnet>.ts.net:8443
+#    (add authentik_host_browser too if you keep the internal URL for authentik_host).
+# 4. Make the authentication flow require MFA (add an Authenticator Validation stage: WebAuthn/TOTP, not "skip if no device").
+# 5. REQUIRED: remove AUTHENTIK_COOKIE_DOMAIN from stacks/authentik (authentik-server) and redeploy it. Authentik's own session
+#    cookie is issued with Domain=<DOMAIN>, which the browser drops on a ts.net host, so the login flow would loop.
+#    Fine with the "individual application" forwardAuth the other apps already use; not fine with domain-level forward auth.
+#
+# Required env vars (Portainer): TAILSCALE_AUTHKEY (existing), CROWDSEC_BOUNCER_KEY (new, `openssl rand -hex 32`).
+# Tag the node (browser) in the Tailscale admin console and give it an ACL that reaches nothing else.
+# Reuses ${BASE_PATH}crowdsec/notifications/http.yaml and profiles.yaml from the homeassistant stack (they must exist).
+
+volumes:
+  ts_selkies: # Tailscale state of node "browser"
+  sel_logs_traefik:
+  sel_traefik_plugins:
+  sel_crowdsec_config:
+  sel_crowdsec_data:
+
+configs:
+  sel_ts_serve:
+    # Both ports are published to the internet (Funnel allows 443, 8443 and 10000).
+    content: |
+      {
+        "TCP": {"443": {"HTTPS": true}, "8443": {"HTTPS": true}},
+        "Web": {
+          "$${TS_CERT_DOMAIN}:443": {
+            "Handlers": {"/": {"Proxy": "http://sel-traefik:8444"}}
+          },
+          "$${TS_CERT_DOMAIN}:8443": {
+            "Handlers": {"/": {"Proxy": "http://sel-traefik:8446"}}
+          }
+        },
+        "AllowFunnel": {"$${TS_CERT_DOMAIN}:443": true, "$${TS_CERT_DOMAIN}:8443": true}
+      }
+
+  sel_crowdsec_acquis:
+    content: |
+      filenames:
+        - /var/log/traefik/*.log # globs: the files may not exist yet when CrowdSec starts
+      labels:
+        type: traefik
+
+  sel_traefik_static:
+    content: |
+      global:
+        checkNewVersion: false
+        sendAnonymousUsage: false
+      log:
+        level: INFO
+      accessLog:
+        filePath: /var/log/traefik/access.log
+        format: json
+        filters:
+          statusCodes:
+            - "400-599" # keeps the file small; this is what CrowdSec scenarios need
+        fields:
+          defaultMode: keep
+          headers:
+            defaultMode: drop
+            names:
+              X-Forwarded-For: keep
+              Tailscale-Ingress-Src: keep
+              User-Agent: keep
+      ping:
+        entryPoint: ping
+      experimental:
+        localPlugins:
+          crowdsec-bouncer-traefik-plugin:
+            moduleName: github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin
+      providers:
+        file:
+          filename: /etc/traefik/dynamic.yml
+          watch: false
+      entryPoints:
+        ping:
+          address: ":8082"
+          http:
+            aliasHeadersStrategy: delete
+        # Funnel :443 -> the browser app
+        app:
+          address: ":8444"
+          forwardedHeaders:
+            trustedIPs:
+              - 172.19.25.10/32 # sel-tailscale, the only peer allowed to set X-Forwarded-*
+          http:
+            aliasHeadersStrategy: delete
+            encodedCharacters:
+              allowEncodedSlash: false
+              allowEncodedBackSlash: false
+              allowEncodedNullCharacter: false
+              allowEncodedSemicolon: false
+              allowEncodedPercent: false
+              allowEncodedQuestionMark: false
+              allowEncodedHash: false
+          transport:
+            respondingTimeouts:
+              readTimeout: 0s # long-lived websocket streams
+              idleTimeout: 600s
+        # Funnel :8443 -> Authentik login flow only
+        idp:
+          address: ":8446"
+          forwardedHeaders:
+            trustedIPs:
+              - 172.19.25.10/32
+          http:
+            aliasHeadersStrategy: delete
+            encodedCharacters:
+              allowEncodedSlash: false
+              allowEncodedBackSlash: false
+              allowEncodedNullCharacter: false
+              allowEncodedSemicolon: false
+              allowEncodedPercent: false
+              allowEncodedQuestionMark: false
+              allowEncodedHash: false
+          transport:
+            respondingTimeouts:
+              readTimeout: 60s
+              idleTimeout: 120s
+
+  sel_traefik_dynamic:
+    content: |
+      http:
+        routers:
+          # Authentik outpost endpoints on the app host (start / callback / sign_out). Must NOT have the authentik middleware.
+          sel-outpost:
+            entryPoints: [app]
+            priority: 300
+            rule: HostRegexp(`^browser\.[a-z0-9-]+\.ts\.net$$`) && PathPrefix(`/outpost.goauthentik.io/`)
+            middlewares: [sel-crowdsec, sel-inflight, sel-ratelimit-auth, sel-headers]
+            service: authentik
+          # The browser itself: every request, including the websocket upgrade, is checked by Authentik first.
+          sel-app:
+            entryPoints: [app]
+            priority: 100
+            rule: HostRegexp(`^browser\.[a-z0-9-]+\.ts\.net$$`)
+            middlewares: [sel-crowdsec, sel-inflight, sel-ratelimit, sel-headers, sel-authentik]
+            service: selkies
+          # Authentik login flow, whitelisted paths only. Everything else on :8443 is a 404 (no catch-all router).
+          sel-idp:
+            entryPoints: [idp]
+            priority: 100
+            rule: >-
+              HostRegexp(`^browser\.[a-z0-9-]+\.ts\.net$$`) &&
+              (PathPrefix(`/if/flow/`) || PathPrefix(`/api/v3/flows/`) ||
+               Path(`/api/v3/root/config/`) || Path(`/api/v3/core/brands/current/`) ||
+               PathPrefix(`/static/`) || PathPrefix(`/media/`) ||
+               Path(`/application/o/authorize/`) || Path(`/application/o/token/`) ||
+               PathPrefix(`/outpost.goauthentik.io/`))
+            middlewares: [sel-crowdsec, sel-inflight, sel-ratelimit-auth, sel-headers]
+            service: authentik
+
+        middlewares:
+          # Same forwardAuth as the `authentik` middleware on the main Traefik (stacks/authentik labels).
+          sel-authentik:
+            forwardAuth:
+              address: http://authentik-server:9000/outpost.goauthentik.io/auth/traefik
+              trustForwardHeader: true
+              authResponseHeaders:
+                - X-authentik-username
+                - X-authentik-groups
+                - X-authentik-email
+                - X-authentik-name
+                - X-authentik-uid
+              maxResponseBodySize: 8192
+          # Bans decided by CrowdSec (stream mode: decisions are cached and refreshed every 60s).
+          sel-crowdsec:
+            plugin:
+              crowdsec-bouncer-traefik-plugin:
+                enabled: true
+                crowdsecMode: stream
+                crowdsecLapiScheme: http
+                crowdsecLapiHost: sel-crowdsec:8080
+                crowdsecLapiKey: ${CROWDSEC_BOUNCER_KEY}
+                updateIntervalSeconds: 60
+                defaultDecisionSeconds: 60
+                forwardedHeadersTrustedIPs:
+                  - 172.19.25.10/32
+                logLevel: INFO
+          # Limits are per client IP = rightmost X-Forwarded-For entry (added by the trusted sidecar).
+          # The stream is a handful of long-lived websockets, but the Selkies page loads many assets.
+          sel-ratelimit:
+            rateLimit:
+              average: 50
+              burst: 200
+              period: 1s
+              sourceCriterion:
+                ipStrategy:
+                  depth: 1
+          sel-ratelimit-auth:
+            rateLimit:
+              average: 30
+              burst: 60
+              period: 1m
+              sourceCriterion:
+                ipStrategy:
+                  depth: 1
+          sel-inflight:
+            inFlightReq:
+              amount: 50
+              sourceCriterion:
+                ipStrategy:
+                  depth: 1
+          sel-headers:
+            headers:
+              stsSeconds: 31536000
+              contentTypeNosniff: true
+              frameDeny: true
+              referrerPolicy: same-origin
+              permissionsPolicy: "geolocation=(), payment=(), usb=()"
+              customResponseHeaders:
+                Server: ""
+                X-Powered-By: ""
+
+        services:
+          selkies:
+            loadBalancer:
+              servers:
+                - url: http://selkies-firefox:3000
+          authentik:
+            loadBalancer:
+              servers:
+                - url: http://authentik-server:9000
+
+services:
+  # One-shot: creates the access log, fixes ownership of the log volume and vendors the CrowdSec bouncer plugin (pinned commit)
+  # so the plugin is never downloaded by sel-traefik. Re-runs are no-ops once the pinned commit is in place.
+  sel-init:
+    image: alpine/git:v2.56.1@sha256:9715cfe170c5ace9f686bf65e325bca30296b8ad7ba20a910e4db2df17a224d5
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        # CrowdSec resolves its log glob only at startup, so the file must exist before it starts
+        touch /logs/traefik/access.log
+        chown 65532:65532 /logs/traefik /logs/traefik/access.log
+        D=/plugins-local/src/github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin
+        SHA=b520a677295f91e132c537ed3fad551465acebe0 # v1.8.5
+        if [ "$$(git -C $$D rev-parse HEAD 2>/dev/null)" != "$$SHA" ]; then
+          rm -rf $$D
+          mkdir -p $$(dirname $$D)
+          git clone --quiet --branch v1.8.5 --depth 1 https://github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin $$D
+          [ "$$(git -C $$D rev-parse HEAD)" = "$$SHA" ]
+        fi
+        chmod -R a+rX /plugins-local
+    volumes:
+      - sel_logs_traefik:/logs/traefik
+      - sel_traefik_plugins:/plugins-local
+    networks:
+      - sel-egress
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+    security_opt:
+      - no-new-privileges:true
+    restart: "no"
+
+  # Reads the Traefik log, decides bans, pulls community blocklists.
+  sel-crowdsec:
+    image: crowdsecurity/crowdsec:v1.8.3@sha256:37c8e8120838a18e1e27e1cd175764018143121972f3934ae801129fcc3c3c42
+    environment:
+      TZ: ${TZ:-Europe/Madrid}
+      COLLECTIONS: crowdsecurity/traefik crowdsecurity/http-cve crowdsecurity/base-http-scenarios
+      BOUNCER_KEY_traefik: ${CROWDSEC_BOUNCER_KEY:?CrowdSec bouncer key (openssl rand -hex 32)}
+    configs:
+      - source: sel_crowdsec_acquis
+        target: /etc/crowdsec/acquis.yaml
+    volumes:
+      - sel_crowdsec_config:/etc/crowdsec
+      - sel_crowdsec_data:/var/lib/crowdsec/data
+      - sel_logs_traefik:/var/log/traefik:ro
+      # Shared with the homeassistant stack (see its comments for ownership/permission requirements).
+      - ${BASE_PATH:-/volume2/docker/}crowdsec/notifications/http.yaml:/etc/crowdsec/notifications/http.yaml:ro
+      - ${BASE_PATH:-/volume2/docker/}crowdsec/profiles.yaml:/etc/crowdsec/profiles.yaml:ro
+    networks:
+      - sel-internal # LAPI for sel-traefik
+      - sel-egress # hub, community blocklists
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "cscli", "lapi", "status"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 90s # first start installs the hub collections
+    depends_on:
+      sel-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  # Dedicated Traefik: only reachable from sel-tailscale, no Docker socket, only the routes above.
+  sel-traefik:
+    image: traefik:v3.8.3@sha256:1b619d8d1a5b81c0669c88bb131d09e8fbf578f5105e6d4bc516121ef7db0a09
+    user: "65532:65532"
+    networks:
+      - sel-internal
+      - authentik-frontend-net # to reach authentik-server:9000 (forwardAuth + login flow)
+    configs:
+      - source: sel_traefik_static
+        target: /etc/traefik/traefik.yml
+      - source: sel_traefik_dynamic
+        target: /etc/traefik/dynamic.yml
+    volumes:
+      - sel_logs_traefik:/var/log/traefik:rw
+      - sel_traefik_plugins:/plugins-local:ro
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    depends_on:
+      sel-init:
+        condition: service_completed_successfully
+      sel-crowdsec:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Funnel entry point.
+  sel-tailscale:
+    image: tailscale/tailscale:v1.106.6@sha256:b6f00ab1c0a8423591e587847c58ac21f64c043fc644a161a7f85791dbd94f45
+    environment:
+      TS_AUTHKEY: ${TAILSCALE_AUTHKEY:?Tailscale Authorization key}
+      TS_HOSTNAME: browser
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: true
+      TS_SERVE_CONFIG: /config/serve.json
+    configs:
+      - source: sel_ts_serve
+        target: /config/serve.json
+    volumes:
+      - ts_selkies:/var/lib/tailscale
+    networks:
+      sel-internal:
+        ipv4_address: 172.19.25.10 # must match forwardedHeaders.trustedIPs above
+      sel-egress:
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      sel-traefik:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # The remote browser (linuxserver Selkies base image). Its built-in basic auth is left unset: Authentik is the gate.
+  # Software encoding: the NAS exposes no /dev/dri. If it ever does, add `devices: [/dev/dri:/dev/dri]` and DRINODE.
+  selkies-firefox:
+    image: lscr.io/linuxserver/firefox:latest@sha256:0626248255c667be6143ab19b2cc24a17b57cdc6603686025a2ea3e4b77690df
+    environment:
+      PUID: ${PUID:-1029}
+      PGID: ${PGID:-65536}
+      TZ: ${TZ:-Europe/Madrid}
+      TITLE: Firefox
+    volumes:
+      - ${BASE_PATH:-/volume2/docker/}selkies-firefox/config:/config
+    shm_size: 1gb # Firefox crashes on tabs with the default 64 MB
+    networks:
+      - sel-internal # Traefik only (internal network)
+      - sel-browser # outbound internet
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/3000'"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    restart: unless-stopped
+
+networks:
+  # No egress: Traefik, the sidecar, CrowdSec's LAPI and the browser's Traefik-facing leg.
+  sel-internal:
+    name: sel-internal
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.19.25.0/24
+  # Outbound-capable network for the sidecar (Tailscale control plane) and CrowdSec (hub/blocklists).
+  sel-egress:
+    name: sel-egress
+    ipam:
+      config:
+        - subnet: 172.19.26.0/24
+  # Only selkies-firefox: its path to the internet. Fixed subnet so firewall rules can target it.
+  sel-browser:
+    name: sel-browser
+    ipam:
+      config:
+        - subnet: 172.19.27.0/24
+  authentik-frontend-net:
+    external: true # Defined in networks.yaml
