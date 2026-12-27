@@ -5,9 +5,11 @@
 #
 # Same pattern as stacks/homeassistant (dedicated Traefik + CrowdSec + Funnel sidecar, no dependency on the main Traefik).
 # Differences:
-#   - Auth is Authentik forward-auth (single application mode). The middleware is defined here in the file provider
-#     because `authentik@docker` only exists on the main Traefik. sel-traefik therefore also joins authentik-frontend-net
-#     (the only way to reach authentik-server:9000), which gives it outbound access; it has no Docker socket and no other routes.
+#   - Auth is Authentik forward-auth (single application mode) served by a DEDICATED outpost (sel-outpost, manually
+#     deployed, no Docker integration), so the shared embedded outpost and the other apps' settings are untouched.
+#     The middleware is defined here in the file provider because `authentik@docker` only exists on the main Traefik.
+#     sel-traefik joins authentik-frontend-net to reach authentik-server:9000 for the login flow, which gives it outbound
+#     access; it has no Docker socket and no other routes.
 #   - The browser has to reach the IdP, so Authentik is published on Funnel :8443 but ONLY the paths the login flow needs.
 #     /if/admin/, /api/v3/core/*, etc. return 404 from the idp entry point.
 #   - selkies-firefox is on `sel-browser` (egress, so it can browse) and `sel-internal` (Traefik only). It can reach the LAN
@@ -17,15 +19,16 @@
 # 1. Applications -> Providers -> Create "Proxy Provider", mode "Forward auth (single application)":
 #      External host: https://browser.<tailnet>.ts.net
 # 2. Create an Application using that provider; bind a group/policy so only you can open it.
-# 3. Outposts -> authentik Embedded Outpost -> add the application. In its configuration set
-#      authentik_host: https://browser.<tailnet>.ts.net:8443
-#    (add authentik_host_browser too if you keep the internal URL for authentik_host).
+# 3. Outposts -> Create: type Proxy, Integration "---------" (none), select ONLY the Firefox application.
+#    Leave its configuration alone (host settings are passed as env vars to sel-outpost below).
+#    Copy the outpost token (Outposts -> the outpost -> "View deployment info") into AUTHENTIK_OUTPOST_TOKEN.
 # 4. Make the authentication flow require MFA (add an Authenticator Validation stage: WebAuthn/TOTP, not "skip if no device").
 # 5. REQUIRED: remove AUTHENTIK_COOKIE_DOMAIN from stacks/authentik (authentik-server) and redeploy it. Authentik's own session
 #    cookie is issued with Domain=<DOMAIN>, which the browser drops on a ts.net host, so the login flow would loop.
 #    Fine with the "individual application" forwardAuth the other apps already use; not fine with domain-level forward auth.
 #
-# Required env vars (Portainer): TAILSCALE_AUTHKEY (existing), CROWDSEC_BOUNCER_KEY (new, `openssl rand -hex 32`).
+# Required env vars (Portainer): TAILSCALE_AUTHKEY (existing), CROWDSEC_BOUNCER_KEY (new, `openssl rand -hex 32`),
+# AUTHENTIK_OUTPOST_TOKEN (step 3) and SELKIES_HOST (this node's FQDN, e.g. browser.<tailnet>.ts.net, no scheme/port).
 # Tag the node (browser) in the Tailscale admin console and give it an ACL that reaches nothing else.
 # Reuses ${BASE_PATH}crowdsec/notifications/http.yaml and profiles.yaml from the homeassistant stack (they must exist).
 
@@ -141,13 +144,13 @@ configs:
     content: |
       http:
         routers:
-          # Authentik outpost endpoints on the app host (start / callback / sign_out). Must NOT have the authentik middleware.
+          # Outpost endpoints on the app host (start / callback / sign_out). Must NOT have the authentik middleware.
           sel-outpost:
             entryPoints: [app]
             priority: 300
             rule: HostRegexp(`^browser\.[a-z0-9-]+\.ts\.net$$`) && PathPrefix(`/outpost.goauthentik.io/`)
             middlewares: [sel-crowdsec, sel-inflight, sel-ratelimit-auth, sel-headers]
-            service: authentik
+            service: outpost
           # The browser itself: every request, including the websocket upgrade, is checked by Authentik first.
           sel-app:
             entryPoints: [app]
@@ -164,8 +167,7 @@ configs:
               (PathPrefix(`/if/flow/`) || PathPrefix(`/api/v3/flows/`) ||
                Path(`/api/v3/root/config/`) || Path(`/api/v3/core/brands/current/`) ||
                PathPrefix(`/static/`) || PathPrefix(`/media/`) ||
-               Path(`/application/o/authorize/`) || Path(`/application/o/token/`) ||
-               PathPrefix(`/outpost.goauthentik.io/`))
+               Path(`/application/o/authorize/`))
             middlewares: [sel-crowdsec, sel-inflight, sel-ratelimit-auth, sel-headers]
             service: authentik
 
@@ -173,7 +175,7 @@ configs:
           # Same forwardAuth as the `authentik` middleware on the main Traefik (stacks/authentik labels).
           sel-authentik:
             forwardAuth:
-              address: http://authentik-server:9000/outpost.goauthentik.io/auth/traefik
+              address: http://sel-outpost:9000/outpost.goauthentik.io/auth/traefik
               trustForwardHeader: true
               authResponseHeaders:
                 - X-authentik-username
@@ -240,6 +242,10 @@ configs:
             loadBalancer:
               servers:
                 - url: http://authentik-server:9000
+          outpost:
+            loadBalancer:
+              servers:
+                - url: http://sel-outpost:9000
 
 services:
   # One-shot: creates the access log, fixes ownership of the log volume and vendors the CrowdSec bouncer plugin (pinned commit)
@@ -315,7 +321,7 @@ services:
     user: "65532:65532"
     networks:
       - sel-internal
-      - authentik-frontend-net # to reach authentik-server:9000 (forwardAuth + login flow)
+      - authentik-frontend-net # to reach authentik-server:9000 (login flow only)
     configs:
       - source: sel_traefik_static
         target: /etc/traefik/traefik.yml
@@ -339,6 +345,24 @@ services:
         condition: service_completed_successfully
       sel-crowdsec:
         condition: service_healthy
+    restart: unless-stopped
+
+  # Dedicated Authentik proxy outpost (forward-auth only). Version must match authentik-server (stacks/authentik).
+  # authentik_host is internal (API, token exchange); the browser is sent to the public Funnel :8443 URL.
+  sel-outpost:
+    image: ghcr.io/goauthentik/proxy:2026.11.1@sha256:a6a7097b461c4ce4823363e0bd246352a1278edda66bf905d8aaf91e946bc90b
+    environment:
+      AUTHENTIK_HOST: http://authentik-server:9000
+      AUTHENTIK_HOST_BROWSER: https://${SELKIES_HOST:?Funnel FQDN, e.g. browser.tailnet.ts.net}:8443
+      AUTHENTIK_TOKEN: ${AUTHENTIK_OUTPOST_TOKEN:?Token of the dedicated outpost (Authentik UI)}
+      AUTHENTIK_INSECURE: false
+    networks:
+      - sel-internal # sel-traefik forwardAuth
+      - authentik-frontend-net # authentik-server API
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     restart: unless-stopped
 
   # Funnel entry point.
