@@ -40,6 +40,25 @@ volumes:
   sel_crowdsec_data:
 
 configs:
+  # GTK's glycin image loader runs its SVG decoder through `bwrap`. The image's bwrap is a proot fallback that needs
+  # seccomp user notification (kernel >= 5.0) and the DSM 4.4 kernel has no user namespaces, so it always fails and
+  # Firefox aborts at startup ("Loader process exited early", Gtk:ERROR image-missing.svg).
+  # This shim drops bwrap's options and runs the loader directly (no sandbox for icon decoding only).
+  sel_bwrap_shim:
+    content: |
+      #!/bin/sh
+      while [ $$# -gt 0 ]; do
+        case "$$1" in
+          --bind|--bind-try|--ro-bind|--ro-bind-try|--dev-bind|--dev-bind-try|--symlink|--setenv|--chmod|--file|--bind-data|--ro-bind-data) shift 3 ;;
+          --chdir|--seccomp|--tmpfs|--proc|--dev|--dir|--remount-ro|--unsetenv|--uid|--gid|--hostname|--userns|--userns2|--pidns|--sync-fd|--info-fd|--json-status-fd|--block-fd|--userns-block-fd|--cap-add|--cap-drop|--exec-label|--file-label|--args|--lock-file|--perms|--size) shift 2 ;;
+          --) shift; break ;;
+          -*) shift ;;
+          *) break ;;
+        esac
+      done
+      [ $$# -gt 0 ] || exit 0
+      exec "$$@"
+
   sel_ts_serve:
     # Both ports are published to the internet (Funnel allows 443, 8443 and 10000).
     content: |
@@ -408,6 +427,14 @@ services:
       PGID: ${PGID:-65536}
       TZ: ${TZ:-Europe/Madrid}
       TITLE: Firefox
+    configs:
+      # Both paths: whichever comes first in PATH wins. Mode must be executable.
+      - source: sel_bwrap_shim
+        target: /usr/bin/bwrap
+        mode: 0755
+      - source: sel_bwrap_shim
+        target: /usr/local/bin/bwrap
+        mode: 0755
     volumes:
       - ${BASE_PATH:-/volume2/docker/}selkies-firefox/config:/config
     # TEMPORARY (debug): direct LAN access that bypasses Funnel/Traefik/Authentik, NO AUTH. Remove after testing.
@@ -419,9 +446,6 @@ services:
       - sel-browser # outbound internet
     security_opt:
       - no-new-privileges:true
-      # GTK's glycin image loader sandboxes itself with bubblewrap (namespaces), which Docker's default seccomp profile blocks;
-      # without it Firefox aborts on startup ("Loader process exited early", Gtk:ERROR image-missing.svg).
-      - seccomp:unconfined
     healthcheck:
       test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/3000'"]
       interval: 30s
