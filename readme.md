@@ -11,6 +11,7 @@
 **Now reverse proxying will start working as middleware is published**
 6. homeassistant: self-contained (own Traefik + CrowdSec + Tailscale Funnel sidecar), only needs the HA VM URL; no dependency on the main Traefik
 7. selkies: remote Firefox on Funnel, self-contained like homeassistant, but needs Authentik (deploy order 5) and a proxy provider/outpost configured (see header of `stacks/selkies/docker-compose.yaml`)
+8. crowdsec-ui: one web UI for the three CrowdSec engines (deploy after 6, 7 and vaultwarden; see header of `stacks/crowdsec-ui/docker-compose.yaml` for the one-off `cscli machines add`)
 
 ## Networks
 Shared networks (used by more than one stack) are defined in `stacks/networks.yaml`; other stacks reference them with `external: true`. Networks used by a single stack are defined in that stack. There is no flat shared network: Traefik joins one `<app>-frontend-net` per app, so apps can't reach each other. *(internal)* networks have no internet access. Every routed service needs a `traefik.docker.network` label pointing at its frontend net.
@@ -28,6 +29,7 @@ Shared networks (used by more than one stack) are defined in `stacks/networks.ya
 |nodered-frontend-net|172.19.38.0/24|traefik, nodered|
 |immich-frontend-net|172.19.39.0/24|traefik, immich|
 |grafana-frontend-net|172.19.40.0/24|traefik, grafana|
+|crowdsec-ui-frontend-net|172.19.41.0/24|traefik, crowdsec-ui|
 |macvlan *|192.168.1.0/24|adguard, traefik|
 |authentik-db-net (internal)|172.27.0.0/16|databases, authentik|
 |grafana-db-net (internal)|172.28.0.0/16|databases, monitoring|

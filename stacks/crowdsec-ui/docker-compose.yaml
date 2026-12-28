@@ -1,0 +1,66 @@
+---
+# Single web UI for the three CrowdSec engines (ha-crowdsec, sel-crowdsec, vw-crowdsec), published through the main
+# Traefik behind Authentik. Alerts, decisions (ban/unban), metrics and notifications per engine, plus a combined view.
+#
+# Deploy AFTER the homeassistant, selkies and vaultwarden stacks (their *-internal networks must exist).
+#
+# One-off, per engine: register a watcher account for the UI (same password for all three):
+#   docker exec ha-crowdsec cscli machines add crowdsec-web-ui --password '<CROWDSEC_UI_PASSWORD>' -f /dev/null
+#   docker exec sel-crowdsec cscli machines add crowdsec-web-ui --password '<CROWDSEC_UI_PASSWORD>' -f /dev/null
+#   docker exec vw-crowdsec cscli machines add crowdsec-web-ui --password '<CROWDSEC_UI_PASSWORD>' -f /dev/null
+# (use the real container names from `docker ps`; Portainer prefixes them with the stack name.)
+#
+# Required env vars (Portainer): CROWDSEC_UI_PASSWORD (the password above, `openssl rand -hex 32`).
+# First visit: the UI asks you to create its own admin account (it sits behind Authentik too).
+#
+# Isolation note: the UI joins the three *-internal networks (no egress) to reach each LAPI on :8080. It is the only
+# container shared between those stacks; it has no access to Traefik or the apps there, only to CrowdSec's API.
+
+services:
+  crowdsec-ui:
+    image: ghcr.io/theduffman85/crowdsec-web-ui:latest
+    environment:
+      TZ: ${TZ:-Europe/Madrid}
+      CONFIG_INSTANCES_0_ID: homeassistant
+      CONFIG_INSTANCES_0_NAME: Home Assistant
+      CONFIG_INSTANCES_0_LAPI_URL: http://ha-crowdsec:8080
+      CONFIG_INSTANCES_0_LAPI_AUTH_USERNAME: crowdsec-web-ui
+      CONFIG_INSTANCES_0_LAPI_AUTH_PASSWORD: ${CROWDSEC_UI_PASSWORD:?CrowdSec UI watcher password}
+
+      CONFIG_INSTANCES_1_ID: selkies
+      CONFIG_INSTANCES_1_NAME: Selkies
+      CONFIG_INSTANCES_1_LAPI_URL: http://sel-crowdsec:8080
+      CONFIG_INSTANCES_1_LAPI_AUTH_USERNAME: crowdsec-web-ui
+      CONFIG_INSTANCES_1_LAPI_AUTH_PASSWORD: ${CROWDSEC_UI_PASSWORD}
+
+      CONFIG_INSTANCES_2_ID: vaultwarden
+      CONFIG_INSTANCES_2_NAME: Vaultwarden
+      CONFIG_INSTANCES_2_LAPI_URL: http://vw-crowdsec:8080
+      CONFIG_INSTANCES_2_LAPI_AUTH_USERNAME: crowdsec-web-ui
+      CONFIG_INSTANCES_2_LAPI_AUTH_PASSWORD: ${CROWDSEC_UI_PASSWORD}
+    volumes:
+      - ${BASE_PATH:-/volume2/docker/}crowdsec-ui:/app/data
+    networks:
+      - crowdsec-ui-frontend-net
+      - ha-internal
+      - sel-internal
+      - vaultwarden-internal
+    security_opt:
+      - no-new-privileges:true
+    labels:
+      traefik.enable: true
+      traefik.docker.network: crowdsec-ui-frontend-net
+      traefik.http.routers.crowdsec-rtr.rule: Host(`crowdsec.${DOMAIN:-boulebar.duckdns.org}`)
+      traefik.http.routers.crowdsec-rtr.middlewares: authentik@docker
+      traefik.http.services.crowdsec-svc.loadbalancer.server.port: 3000
+    restart: unless-stopped
+
+networks:
+  crowdsec-ui-frontend-net:
+    external: true # Defined in networks.yaml
+  ha-internal:
+    external: true # Defined in stacks/homeassistant
+  sel-internal:
+    external: true # Defined in stacks/selkies
+  vaultwarden-internal:
+    external: true # Defined in stacks/vaultwarden

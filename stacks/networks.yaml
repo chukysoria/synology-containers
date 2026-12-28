@@ -82,6 +82,12 @@ networks:
       config:
         - subnet: 172.19.36.0/24
           gateway: 172.19.36.1
+  crowdsec-ui-frontend-net:
+    name: crowdsec-ui-frontend-net
+    ipam:
+      config:
+        - subnet: 172.19.41.0/24
+          gateway: 172.19.41.1
   duplicati-frontend-net:
     name: duplicati-frontend-net
     ipam:

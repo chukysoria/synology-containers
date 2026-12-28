@@ -14,6 +14,7 @@ services:
       nodered-frontend-net:
       immich-frontend-net:
       grafana-frontend-net:
+      crowdsec-ui-frontend-net:
       macvlan:
         ipv4_address: 192.168.1.49
       firefly-frontend-net:
@@ -101,6 +102,8 @@ networks:
   immich-frontend-net:
     external: true # Defined in networks.yaml
   grafana-frontend-net:
+    external: true # Defined in networks.yaml
+  crowdsec-ui-frontend-net:
     external: true # Defined in networks.yaml
   macvlan:
     external: true # Defined in networks.yaml
