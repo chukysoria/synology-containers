@@ -1,6 +1,6 @@
-# Remote Firefox (Selkies) reachable from the internet through Tailscale Funnel, gated by the existing Authentik (MFA):
+# Remote Chromium (Selkies) reachable from the internet through Tailscale Funnel, gated by the existing Authentik (MFA):
 #
-#   Internet -> Funnel :443  (browser.<tailnet>.ts.net)      -> sel-tailscale -> sel-traefik:8444 -> authentik forwardAuth -> selkies-firefox:3000
+#   Internet -> Funnel :443  (browser.<tailnet>.ts.net)      -> sel-tailscale -> sel-traefik:8444 -> authentik forwardAuth -> selkies-chromium:3000
 #   Internet -> Funnel :8443 (browser.<tailnet>.ts.net:8443) -> sel-tailscale -> sel-traefik:8446 -> authentik-server:9000 (login-flow paths ONLY)
 #
 # Same pattern as stacks/homeassistant (dedicated Traefik + CrowdSec + Funnel sidecar, no dependency on the main Traefik).
@@ -12,14 +12,14 @@
 #     access; it has no Docker socket and no other routes.
 #   - The browser has to reach the IdP, so Authentik is published on Funnel :8443 but ONLY the paths the login flow needs.
 #     /if/admin/, /api/v3/core/*, etc. return 404 from the idp entry point.
-#   - selkies-firefox is on `sel-browser` (egress, so it can browse) and `sel-internal` (Traefik only). It can reach the LAN
+#   - selkies-chromium is on `sel-browser` (egress, so it can browse) and `sel-internal` (Traefik only). It can reach the LAN
 #     through the NAS NAT: block that with a DOCKER-USER rule for 172.19.27.0/24 -> 192.168.0.0/16 if you do not want it.
 #
 # === Authentik side (one-off, UI) ===
 # 1. Applications -> Providers -> Create "Proxy Provider", mode "Forward auth (single application)":
 #      External host: https://browser.<tailnet>.ts.net
 # 2. Create an Application using that provider; bind a group/policy so only you can open it.
-# 3. Outposts -> Create: type Proxy, Integration "---------" (none), select ONLY the Firefox application.
+# 3. Outposts -> Create: type Proxy, Integration "---------" (none), select ONLY the browser application.
 #    Leave its configuration alone (host settings are passed as env vars to sel-outpost below).
 #    Copy the outpost token (Outposts -> the outpost -> "View deployment info") into AUTHENTIK_OUTPOST_TOKEN.
 # 4. Make the authentication flow require MFA (add an Authenticator Validation stage: WebAuthn/TOTP, not "skip if no device").
@@ -40,25 +40,6 @@ volumes:
   sel_crowdsec_data:
 
 configs:
-  # GTK's glycin image loader runs its SVG decoder through `bwrap`. The image's bwrap is a proot fallback that needs
-  # seccomp user notification (kernel >= 5.0) and the DSM 4.4 kernel has no user namespaces, so it always fails and
-  # Firefox aborts at startup ("Loader process exited early", Gtk:ERROR image-missing.svg).
-  # This shim drops bwrap's options and runs the loader directly (no sandbox for icon decoding only).
-  sel_bwrap_shim:
-    content: |
-      #!/bin/sh
-      while [ $$# -gt 0 ]; do
-        case "$$1" in
-          --bind|--bind-try|--ro-bind|--ro-bind-try|--dev-bind|--dev-bind-try|--symlink|--setenv|--chmod|--file|--bind-data|--ro-bind-data) shift 3 ;;
-          --chdir|--seccomp|--tmpfs|--proc|--dev|--dir|--remount-ro|--unsetenv|--uid|--gid|--hostname|--userns|--userns2|--pidns|--sync-fd|--info-fd|--json-status-fd|--block-fd|--userns-block-fd|--cap-add|--cap-drop|--exec-label|--file-label|--args|--lock-file|--perms|--size) shift 2 ;;
-          --) shift; break ;;
-          -*) shift ;;
-          *) break ;;
-        esac
-      done
-      [ $$# -gt 0 ] || exit 0
-      exec "$$@"
-
   sel_ts_serve:
     # Both ports are published to the internet (Funnel allows 443, 8443 and 10000).
     content: |
@@ -265,7 +246,7 @@ configs:
           selkies:
             loadBalancer:
               servers:
-                - url: http://selkies-firefox:3000
+                - url: http://selkies-chromium:3000
           authentik:
             loadBalancer:
               servers:
@@ -420,27 +401,19 @@ services:
 
   # The remote browser (linuxserver Selkies base image). Its built-in basic auth is left unset: Authentik is the gate.
   # Software encoding: the NAS exposes no /dev/dri. If it ever does, add `devices: [/dev/dri:/dev/dri]` and DRINODE.
-  selkies-firefox:
-    image: lscr.io/linuxserver/firefox:latest@sha256:0626248255c667be6143ab19b2cc24a17b57cdc6603686025a2ea3e4b77690df
+  selkies-chromium:
+    image: lscr.io/linuxserver/chromium:latest@sha256:0f5eaa917f8fbe5cfbf828f7e3951668babf4d9995aa851020d9cbeda31e8bfb
     environment:
       PUID: ${PUID:-1029}
       PGID: ${PGID:-65536}
       TZ: ${TZ:-Europe/Madrid}
-      TITLE: Firefox
-    configs:
-      # Both paths: whichever comes first in PATH wins. Mode must be executable.
-      - source: sel_bwrap_shim
-        target: /usr/bin/bwrap
-        mode: 0755
-      - source: sel_bwrap_shim
-        target: /usr/local/bin/bwrap
-        mode: 0755
+      TITLE: Chromium
     volumes:
-      - ${BASE_PATH:-/volume2/docker/}selkies-firefox/config:/config
+      - ${BASE_PATH:-/volume2/docker/}selkies-chromium/config:/config
     # TEMPORARY (debug): direct LAN access that bypasses Funnel/Traefik/Authentik, NO AUTH. Remove after testing.
     ports:
       - 192.168.1.6:3001:3001
-    shm_size: 1gb # Firefox crashes on tabs with the default 64 MB
+    shm_size: 1gb # Chromium crashes on tabs with the default 64 MB
     networks:
       - sel-internal # Traefik only (internal network)
       - sel-browser # outbound internet
@@ -468,7 +441,7 @@ networks:
     ipam:
       config:
         - subnet: 172.19.26.0/24
-  # Only selkies-firefox: its path to the internet. Fixed subnet so firewall rules can target it.
+  # Only selkies-chromium: its path to the internet. Fixed subnet so firewall rules can target it.
   sel-browser:
     name: sel-browser
     ipam:
