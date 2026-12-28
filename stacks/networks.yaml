@@ -29,6 +29,7 @@ services:
       - nodered-frontend-net
       - immich-frontend-net
       - grafana-frontend-net
+      - crowdsec-ui-frontend-net
       - macvlan
       - authentik-db-net
       - grafana-db-net
