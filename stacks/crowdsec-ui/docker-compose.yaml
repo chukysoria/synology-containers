@@ -18,7 +18,7 @@
 
 services:
   crowdsec-ui:
-    image: ghcr.io/theduffman85/crowdsec-web-ui:latest
+    image: ghcr.io/theduffman85/crowdsec-web-ui:latest@sha256:1550cc8548aaced81a5fc7742e67b154cef2f2ce0c3eb2e4be7479e46ed20d5c
     environment:
       TZ: ${TZ:-Europe/Madrid}
       CONFIG_INSTANCES_0_ID: homeassistant
