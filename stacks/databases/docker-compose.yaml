@@ -1,7 +1,7 @@
 ---
 services:
   timescale-db:
-    image: timescale/timescaledb-ha:pg18-ts2.32@sha256:cc6bd9c12357c7434219f0be607d7731fe19a68e529d1d97ac58077505ab1067
+    image: timescale/timescaledb-ha:pg18-ts2.32@sha256:54edf909dfed6ce57372abf69ed299ffeb35053850ca21ef58ec99b232acd4c3
     security_opt:
       - no-new-privileges:true
     container_name: timescaledb
