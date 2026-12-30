@@ -402,7 +402,7 @@ services:
   # The remote browser (linuxserver Selkies base image). Its built-in basic auth is left unset: Authentik is the gate.
   # Software encoding: the NAS exposes no /dev/dri. If it ever does, add `devices: [/dev/dri:/dev/dri]` and DRINODE.
   selkies-chromium:
-    image: lscr.io/linuxserver/chromium:latest@sha256:0f5eaa917f8fbe5cfbf828f7e3951668babf4d9995aa851020d9cbeda31e8bfb
+    image: lscr.io/linuxserver/chromium:latest@sha256:4b5f249b3f48ed0cd1908c97f8005e59cad9486cff28614299d9fb2f139e5cbd
     environment:
       PUID: ${PUID:-1029}
       PGID: ${PGID:-65536}
