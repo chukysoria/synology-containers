@@ -41,10 +41,13 @@ services:
     volumes:
       - ${BASE_PATH:-/volume2/docker/}crowdsec-ui:/app/data
     networks:
-      - crowdsec-ui-frontend-net
-      - ha-internal
-      - sel-internal
-      - vaultwarden-internal
+      crowdsec-ui-frontend-net:
+      ha-internal:
+        ipv4_address: 172.19.22.20 # fixed: must match api.server.trusted_ips of ha-crowdsec (needed to delete alerts)
+      sel-internal:
+        ipv4_address: 172.19.25.20 # fixed: must match api.server.trusted_ips of sel-crowdsec
+      vaultwarden-internal:
+        ipv4_address: 172.19.20.20 # fixed: must match api.server.trusted_ips of vw-crowdsec
     security_opt:
       - no-new-privileges:true
     labels:
