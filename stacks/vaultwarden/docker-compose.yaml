@@ -60,12 +60,21 @@ configs:
       # (agentic pentest tools such as ARTEX, virtual patching of known CVEs). Reachable only on vaultwarden-internal.
       source: appsec
       listen_addr: 0.0.0.0:7422
+      # One local config: generic-rules and virtual-patching both load base-config (rule id 100), so listing both fails
       appsec_configs:
-        - crowdsecurity/generic-rules
-        - crowdsecurity/virtual-patching
+        - local/vw-appsec
       name: vw-appsec
       labels:
         type: appsec
+
+  vw_crowdsec_appsec_config:
+    content: |
+      name: local/vw-appsec
+      default_remediation: ban
+      inband_rules:
+        - crowdsecurity/base-config
+        - crowdsecurity/generic-*
+        - crowdsecurity/vpatch-*
 
   vw_traefik_static:
     content: |
@@ -304,6 +313,8 @@ services:
     configs:
       - source: vw_crowdsec_acquis
         target: /etc/crowdsec/acquis.yaml
+      - source: vw_crowdsec_appsec_config
+        target: /etc/crowdsec/appsec-configs/vw-appsec.yaml
     volumes:
       - vw_crowdsec_config:/etc/crowdsec
       - vw_crowdsec_data:/var/lib/crowdsec/data
