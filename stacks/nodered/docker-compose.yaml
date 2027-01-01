@@ -1,7 +1,7 @@
 ---
 services:
   nodered:
-    image: ghcr.io/chukysoria/nodered:v1.4.36@sha256:e4f47459faf3d4cef3a062deec709e1a6fedfc785a88aa698d5134521bc6785b
+    image: ghcr.io/chukysoria/nodered:v1.4.37@sha256:e58f8678119caeb96996e9e19dd1366500d3a713ca3d413a155d5a88407e42b9
     security_opt:
       - no-new-privileges:true
     container_name: nodered
