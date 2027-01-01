@@ -298,7 +298,7 @@ services:
     image: crowdsecurity/crowdsec:v1.8.3@sha256:37c8e8120838a18e1e27e1cd175764018143121972f3934ae801129fcc3c3c42
     environment:
       TZ: ${TZ:-Europe/Madrid}
-      COLLECTIONS: crowdsecurity/traefik crowdsecurity/http-cve crowdsecurity/base-http-scenarios crowdsecurity/http-generic-bf crowdsecurity/appsec-generic-rules crowdsecurity/appsec-virtual-patching Dominic-Wagner/vaultwarden
+      COLLECTIONS: crowdsecurity/traefik crowdsecurity/http-cve crowdsecurity/base-http-scenarios crowdsecurity/appsec-generic-rules crowdsecurity/appsec-virtual-patching Dominic-Wagner/vaultwarden
       # Registers the bouncer used by the Traefik plugin (same key is given to the plugin in vw_traefik_dynamic)
       BOUNCER_KEY_traefik: ${CROWDSEC_BOUNCER_KEY:?CrowdSec bouncer key (openssl rand -hex 32)}
     configs:

@@ -18,6 +18,10 @@
 #     trusted_proxies:
 #       - <NAS LAN IP>   # ha-traefik reaches the VM through NAT, so HA sees the NAS address.
 #                        # If HA logs "untrusted proxy <ip>", trust that <ip> instead.
+#       - 172.19.22.10   # ha-tailscale. Traefik appends the peer it got the request from, so HA receives
+#                        # X-Forwarded-For: <real client>, 172.19.22.10. HA walks that list from the right
+#                        # skipping trusted proxies; without this entry it stops at 172.19.22.10 and bans/logs it
+#                        # as the client (locking everyone out after 5 bad logins).
 #     ip_ban_enabled: true
 #     login_attempts_threshold: 5
 #
