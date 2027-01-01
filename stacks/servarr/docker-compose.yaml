@@ -58,7 +58,7 @@ services:
     restart: unless-stopped
 
   bazarr:
-    image: lscr.io/linuxserver/bazarr:v1.6.3-ls379@sha256:492fc7168d647b0e01d4b1ebe4189f5d860aa67f58672cb91ea92bfd450831d9
+    image: lscr.io/linuxserver/bazarr:v1.6.3-ls380@sha256:8407a4208d7588b6dea994dec1e51268cf749c88d2931239d720fe01f0c44966
     security_opt:
       - no-new-privileges:true
     volumes:
