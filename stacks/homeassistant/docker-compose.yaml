@@ -9,9 +9,10 @@
 #     (a bridge with egress, NATed to the LAN). Only ha-traefik is attached to it.
 #   - HA has no /admin path to hide, so the Funnel router only filters on host.
 #   - HA answers a bad password with HTTP 200 (error form), so brute force is NOT visible in the Traefik access log.
-#     CrowdSec therefore also tails HA's own home-assistant.log ("Login attempt or request with invalid authentication
-#     from <ip>"), read from the VM through the Samba add-on (see ha_config_smb below and HA_SAMBA_* vars). HA's own
-#     ip_ban (configuration.yaml) and the tight rate limit on the auth endpoints below still apply.
+#     CrowdSec therefore also reads HA's own "Login attempt or request with invalid authentication from <ip>" warnings.
+#     HA (OS/Supervisor) writes no home-assistant.log, so ha-log-poller streams the core log from the Supervisor API
+#     (through HA's own /api/hassio proxy, admin token), keeps only the http.ban lines and appends them to a file that
+#     CrowdSec tails. HA's own ip_ban and the tight rate limit on the auth endpoints below still apply.
 #
 # Home Assistant side (configuration.yaml on the VM):
 #   http:
@@ -26,13 +27,12 @@
 #     ip_ban_enabled: true
 #     login_attempts_threshold: 5
 #
-# Home Assistant log access: install the "Samba share" add-on in HA, set a username/password in its options and keep the
-# `config` share enabled. CrowdSec mounts it read-only over CIFS (the mount is done by the Docker daemon on the NAS,
-# so the container needs no extra network). Use a dedicated Samba user; the add-on has no per-share read-only user, so
-# the share's read-write access is limited by the `ro` mount option only on the NAS side.
+# Home Assistant log access: create a long-lived access token (HA profile > Security) for an ADMIN user (the Supervisor
+# log endpoints are admin-only) and give it to Portainer as HA_LOG_TOKEN. It can do anything that user can, so keep it
+# in Portainer only; ha-log-poller sits on ha-backend alone and only ever calls /api/hassio/core/logs/follow.
 #
 # Required env vars (Portainer): TAILSCALE_AUTHKEY (existing), CROWDSEC_BOUNCER_KEY
-# (new, any random string, e.g. `openssl rand -hex 32`) and HA_BACKEND_URL (e.g. http://192.168.1.20:8123).
+# (new, any random string, e.g. `openssl rand -hex 32`), HA_BACKEND_URL (e.g. http://192.168.1.20:8123) and HA_LOG_TOKEN.
 # Tag the node (ha) in the Tailscale admin console and give it an ACL that reaches nothing else.
 
 volumes:
@@ -41,13 +41,7 @@ volumes:
   ha_traefik_plugins:
   ha_crowdsec_config:
   ha_crowdsec_data:
-  # HA VM's /config through the Samba add-on, read-only. Only home-assistant.log is used.
-  ha_config_smb:
-    driver: local
-    driver_opts:
-      type: cifs
-      device: //${HA_SAMBA_HOST:?HA VM IP, e.g. 192.168.1.20}/${HA_SAMBA_SHARE:-config}
-      o: addr=${HA_SAMBA_HOST},username=${HA_SAMBA_USER:?Samba add-on user},password=${HA_SAMBA_PASSWORD:?Samba add-on password},ro,vers=3.0,file_mode=0444,dir_mode=0555
+  ha_logs_ha: # home-assistant.log (auth lines only), written by ha-log-poller, read by ha-crowdsec
 
 configs:
   ha_ts_serve:
@@ -73,10 +67,9 @@ configs:
       labels:
         type: traefik
       ---
-      # HA's own log, for the failed-login scenario. The share is CIFS, where inotify never fires, so poll.
+      # HA's auth warnings, written by ha-log-poller (same line format as home-assistant.log)
       filenames:
         - /var/log/homeassistant/home-assistant.log
-      poll_without_inotify: true
       labels:
         type: home-assistant # NOT syslog: see ha_crowdsec_raw_parser
       ---
@@ -103,6 +96,26 @@ configs:
           expression: evt.Line.Raw
         - parsed: program
           expression: "'home-assistant'"
+
+  # Streams HA core log from the Supervisor API and keeps only the http.ban lines (failed logins), without ANSI colours.
+  # The whole loop feeds ONE awk, so reconnects (wget exits when the stream drops) never replay lines: each line
+  # is remembered and skipped if seen again (the API replays the last line(s) on connect).
+  ha_log_poller_script:
+    content: |
+      #!/bin/sh
+      OUT=/logs/home-assistant.log
+      URL="$${HA_BACKEND_URL%/}/api/hassio/core/logs/follow?lines=1"
+      ( while true; do
+          wget -q -O - --header "Authorization: Bearer $$HA_LOG_TOKEN" "$$URL" || echo "ha-log-poller: stream ended ($$?)" >&2
+          sleep 5
+        done ) | awk -v out="$$OUT" '
+          { gsub(/\033\[[0-9;]*m/, "") }
+          $$0 !~ /homeassistant\.components\.http\.ban/ { next }
+          ($$0 in seen) { next }
+          { seen[$$0] = 1
+            if (++n > 5000) { delete seen; n = 0 }
+            if (++w > 20000) { printf "" > out; w = 0 } # cap the file; CrowdSec reopens on truncation
+            print >> out; fflush(out) }'
 
   ha_crowdsec_appsec_config:
     content: |
@@ -282,8 +295,9 @@ services:
     command:
       - |
         # CrowdSec resolves its log glob only at startup, so the file must exist before it starts
-        touch /logs/traefik/access.log
+        touch /logs/traefik/access.log /logs/ha/home-assistant.log
         chown 65532:65532 /logs/traefik /logs/traefik/access.log
+        chown 65534:65534 /logs/ha /logs/ha/home-assistant.log
         D=/plugins-local/src/github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin
         SHA=b520a677295f91e132c537ed3fad551465acebe0 # v1.8.5
         if [ "$$(git -C $$D rev-parse HEAD 2>/dev/null)" != "$$SHA" ]; then
@@ -295,6 +309,7 @@ services:
         chmod -R a+rX /plugins-local
     volumes:
       - ha_logs_traefik:/logs/traefik
+      - ha_logs_ha:/logs/ha
       - ha_traefik_plugins:/plugins-local
     networks:
       - ha-egress
@@ -325,7 +340,7 @@ services:
         target: /etc/crowdsec/parsers/s00-raw/home-assistant-raw.yaml
     volumes:
       - ha_crowdsec_config:/etc/crowdsec
-      - ha_config_smb:/var/log/homeassistant:ro
+      - ha_logs_ha:/var/log/homeassistant:ro
       - ha_crowdsec_data:/var/lib/crowdsec/data
       - ha_logs_traefik:/var/log/traefik:ro
       # Alert notifications (HA webhook). Kept outside git because the webhook URL is a secret.
@@ -345,6 +360,33 @@ services:
       timeout: 10s
       retries: 5
       start_period: 90s # first start installs the hub collections
+    depends_on:
+      ha-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  # Streams the HA core log (Supervisor API through HA) and writes only the failed-login lines for CrowdSec.
+  # No published ports; only reaches the HA VM through ha-backend.
+  ha-log-poller:
+    image: busybox:1.37
+    user: "65534:65534"
+    entrypoint: ["sh", "/poller.sh"]
+    environment:
+      HA_BACKEND_URL: ${HA_BACKEND_URL:?Home Assistant VM URL, e.g. http://192.168.1.20:8123}
+      HA_LOG_TOKEN: ${HA_LOG_TOKEN:?HA long-lived access token of an admin user}
+    configs:
+      - source: ha_log_poller_script
+        target: /poller.sh
+        mode: 0444
+    volumes:
+      - ha_logs_ha:/logs
+    networks:
+      - ha-backend
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     depends_on:
       ha-init:
         condition: service_completed_successfully
