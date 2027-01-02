@@ -247,6 +247,16 @@ services:
     image: ghcr.io/chukysoria/traefik:v1.2.21@sha256:c2eeb3b63971a7ad902afd39dd60c1f6850a48ddc4ae40d4ca65ca00eaadd643
     networks:
       media-frontend-net:
+      radarr-frontend-net:
+        ipv4_address: 172.19.44.10 # Fixed: the *arr apps trust only this address (TRUSTEDNETWORKS)
+      sonarr-frontend-net:
+        ipv4_address: 172.19.45.10 # Fixed: the *arr apps trust only this address (TRUSTEDNETWORKS)
+      prowlarr-frontend-net:
+        ipv4_address: 172.19.46.10 # Fixed: the *arr apps trust only this address (TRUSTEDNETWORKS)
+      lidarr-frontend-net:
+        ipv4_address: 172.19.47.10 # Fixed: the *arr apps trust only this address (TRUSTEDNETWORKS)
+      bazarr-frontend-net:
+        ipv4_address: 172.19.48.10 # Fixed: the *arr apps trust only this address (TRUSTEDNETWORKS)
       authentik-frontend-net:
       portainer-frontend-net:
       pgadmin-frontend-net:
@@ -459,6 +469,16 @@ networks:
   socket-proxy:
     internal: true # Only Traefik <-> proxy, no outside access
   media-frontend-net:
+    external: true # Defined in networks.yaml
+  radarr-frontend-net:
+    external: true # Defined in networks.yaml
+  sonarr-frontend-net:
+    external: true # Defined in networks.yaml
+  prowlarr-frontend-net:
+    external: true # Defined in networks.yaml
+  lidarr-frontend-net:
+    external: true # Defined in networks.yaml
+  bazarr-frontend-net:
     external: true # Defined in networks.yaml
   authentik-frontend-net:
     external: true # Defined in networks.yaml

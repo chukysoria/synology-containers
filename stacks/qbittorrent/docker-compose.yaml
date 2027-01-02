@@ -38,6 +38,7 @@ services:
     #network_mode: "container:gluetun"
     networks:
       - media-frontend-net
+      - arr-backend-net # *arr apps call qBittorrent here
     ports:
       - 6881:6881
       - 6881:6881/udp
@@ -78,7 +79,7 @@ services:
       - ${BASE_PATH:-/volume2/docker/}unpackerr:/config
       - /volume2/video/torrents:/media/video/torrents
     networks:
-      - media-frontend-net
+      - arr-backend-net
     security_opt:
       - no-new-privileges:true
     healthcheck:
@@ -92,4 +93,6 @@ services:
 
 networks:
   media-frontend-net:
+    external: true # Defined in networks.yaml
+  arr-backend-net:
     external: true # Defined in networks.yaml

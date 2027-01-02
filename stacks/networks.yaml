@@ -19,6 +19,13 @@ services:
     restart: "no"
     networks:
       - media-frontend-net
+      - radarr-frontend-net
+      - sonarr-frontend-net
+      - prowlarr-frontend-net
+      - lidarr-frontend-net
+      - bazarr-frontend-net
+      - arr-backend-net
+      - seerr-arr-net
       - authentik-frontend-net
       - portainer-frontend-net
       - pgadmin-frontend-net
@@ -47,6 +54,54 @@ networks:
       config:
         - subnet: 172.19.30.0/24
           gateway: 172.19.30.1
+  radarr-frontend-net:
+    name: radarr-frontend-net
+    ipam:
+      config:
+        - subnet: 172.19.44.0/24
+          gateway: 172.19.44.1
+  sonarr-frontend-net:
+    name: sonarr-frontend-net
+    ipam:
+      config:
+        - subnet: 172.19.45.0/24
+          gateway: 172.19.45.1
+  prowlarr-frontend-net:
+    name: prowlarr-frontend-net
+    ipam:
+      config:
+        - subnet: 172.19.46.0/24
+          gateway: 172.19.46.1
+  lidarr-frontend-net:
+    name: lidarr-frontend-net
+    ipam:
+      config:
+        - subnet: 172.19.47.0/24
+          gateway: 172.19.47.1
+  bazarr-frontend-net:
+    name: bazarr-frontend-net
+    ipam:
+      config:
+        - subnet: 172.19.48.0/24
+          gateway: 172.19.48.1
+
+  # Service-to-service API traffic between the *arr apps (no UI exposure to internet-facing containers).
+  # Internal: no internet access; egress goes through each app's own frontend net.
+  arr-backend-net:
+    name: arr-backend-net
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.19.49.0/24
+          gateway: 172.19.49.1
+  # Seerr (internet-facing) <-> Radarr/Sonarr only
+  seerr-arr-net:
+    name: seerr-arr-net
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.19.50.0/24
+          gateway: 172.19.50.1
   authentik-frontend-net:
     name: authentik-frontend-net
     ipam:

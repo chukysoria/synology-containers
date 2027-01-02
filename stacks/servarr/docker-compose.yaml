@@ -9,16 +9,22 @@ services:
       - /volume2/downloads:/media/downloads
       - /volume2/video:/media/video
     networks:
-      - media-frontend-net
+      - radarr-frontend-net
+      - arr-backend-net
+      - seerr-arr-net
     environment:
       # General LinuxServer.io
       PUID: ${PUID:-1029}
       PGID: ${PGID:-65536}
       TZ: ${TZ:-Europe/Madrid}
       # Authentication is done by Authentik (forward-auth on the router); the app must not ask for its own login.
-      # Also set Settings > General > Security > Trusted Networks to Traefik's network (172.19.30.0/24) in the UI so the
-      # app logs the real client IP from X-Forwarded-For instead of Traefik's address.
       RADARR__AUTH__METHOD: External
+      # Only the reverse proxy (Traefik's fixed IP on this app's frontend net) is trusted for X-Forwarded-For, so the
+      # app logs the real client IP.
+      RADARR__SERVER__TRUSTEDNETWORKS: 172.19.44.10/32
+      # Host allow-list: the public name (Traefik) and the short service name used by Prowlarr/Seerr/Bazarr/Unpackerr.
+      # Any other Host header is rejected with 400.
+      RADARR__SERVER__ALLOWEDHOSTS: radarr.${DOMAIN:-boulebar.duckdns.org},radarr
     healthcheck:
       test: ["CMD", "/etc/s6-overlay/s6-rc.d/svc-radarr/data/check"]
       interval: 30s
@@ -28,7 +34,7 @@ services:
       # start_interval: 5s
     labels:
       traefik.enable: true
-      traefik.docker.network: media-frontend-net
+      traefik.docker.network: radarr-frontend-net
       traefik.http.routers.radarr-rtr.rule: Host(`radarr.${DOMAIN:-boulebar.duckdns.org}`)
       traefik.http.routers.radarr-rtr.middlewares: authentik@docker
     restart: unless-stopped
@@ -42,16 +48,22 @@ services:
       - /volume2/downloads:/media/downloads
       - /volume2/video:/media/video
     networks:
-      - media-frontend-net
+      - sonarr-frontend-net
+      - arr-backend-net
+      - seerr-arr-net
     environment:
       # General LinuxServer.io
       PUID: ${PUID:-1029}
       PGID: ${PGID:-65536}
       TZ: ${TZ:-Europe/Madrid}
       # Authentication is done by Authentik (forward-auth on the router); the app must not ask for its own login.
-      # Also set Settings > General > Security > Trusted Networks to Traefik's network (172.19.30.0/24) in the UI so the
-      # app logs the real client IP from X-Forwarded-For instead of Traefik's address.
       SONARR__AUTH__METHOD: External
+      # Only the reverse proxy (Traefik's fixed IP on this app's frontend net) is trusted for X-Forwarded-For, so the
+      # app logs the real client IP.
+      SONARR__SERVER__TRUSTEDNETWORKS: 172.19.45.10/32
+      # Host allow-list: the public name (Traefik) and the short service name used by Prowlarr/Seerr/Bazarr/Unpackerr.
+      # Any other Host header is rejected with 400.
+      SONARR__SERVER__ALLOWEDHOSTS: sonarr.${DOMAIN:-boulebar.duckdns.org},sonarr
     healthcheck:
       test: ["CMD", "/etc/s6-overlay/s6-rc.d/svc-sonarr/data/check"]
       interval: 30s
@@ -60,7 +72,7 @@ services:
       start_period: 2m
     labels:
       traefik.enable: true
-      traefik.docker.network: media-frontend-net
+      traefik.docker.network: sonarr-frontend-net
       traefik.http.routers.sonarr-rtr.rule: Host(`sonarr.${DOMAIN:-boulebar.duckdns.org}`)
       traefik.http.routers.sonarr-rtr.middlewares: authentik@docker
     restart: unless-stopped
@@ -75,7 +87,8 @@ services:
       - /volume2/video/Series:/media/video/Series
       - /volume2/video/Pelis:/media/video/Pelis
     networks:
-      - media-frontend-net
+      - bazarr-frontend-net
+      - arr-backend-net
     environment:
       # General LinuxServer.io
       PUID: ${PUID:-1029}
@@ -89,7 +102,7 @@ services:
       start_period: 2m
     labels:
       traefik.enable: true
-      traefik.docker.network: media-frontend-net
+      traefik.docker.network: bazarr-frontend-net
       traefik.http.routers.bazarr-rtr.rule: Host(`bazarr.${DOMAIN:-boulebar.duckdns.org}`)
       traefik.http.routers.bazarr-rtr.middlewares: authentik@docker
     restart: unless-stopped
@@ -99,7 +112,8 @@ services:
     security_opt:
       - no-new-privileges:true
     networks:
-      - media-frontend-net
+      - prowlarr-frontend-net
+      - arr-backend-net
     volumes:
       - ${BASE_PATH:-/volume2/docker/}prowlarr:/config:rw
     environment:
@@ -108,9 +122,13 @@ services:
       PGID: ${PGID:-65536}
       TZ: ${TZ:-Europe/Madrid}
       # Authentication is done by Authentik (forward-auth on the router); the app must not ask for its own login.
-      # Also set Settings > General > Security > Trusted Networks to Traefik's network (172.19.30.0/24) in the UI so the
-      # app logs the real client IP from X-Forwarded-For instead of Traefik's address.
       PROWLARR__AUTH__METHOD: External
+      # Only the reverse proxy (Traefik's fixed IP on this app's frontend net) is trusted for X-Forwarded-For, so the
+      # app logs the real client IP.
+      PROWLARR__SERVER__TRUSTEDNETWORKS: 172.19.46.10/32
+      # Host allow-list: the public name (Traefik) and the short service name used by Prowlarr/Seerr/Bazarr/Unpackerr.
+      # Any other Host header is rejected with 400.
+      PROWLARR__SERVER__ALLOWEDHOSTS: prowlarr.${DOMAIN:-boulebar.duckdns.org},prowlarr
     healthcheck:
       test: ["CMD", "/etc/s6-overlay/s6-rc.d/svc-prowlarr/data/check"]
       interval: 30s
@@ -119,7 +137,7 @@ services:
       start_period: 2m
     labels:
       traefik.enable: true
-      traefik.docker.network: media-frontend-net
+      traefik.docker.network: prowlarr-frontend-net
       traefik.http.routers.prowlarr-rtr.rule: Host(`prowlarr.${DOMAIN:-boulebar.duckdns.org}`)
       traefik.http.routers.prowlarr-rtr.middlewares: authentik@docker
     restart: unless-stopped
@@ -129,7 +147,8 @@ services:
     security_opt:
       - no-new-privileges:true
     networks:
-      - media-frontend-net
+      - lidarr-frontend-net
+      - arr-backend-net
     volumes:
       - ${BASE_PATH:-/volume2/docker/}lidarr:/config
       - /volume2/video/torrents:/media/video/torrents # Same path as qBittorrent
@@ -147,16 +166,32 @@ services:
       PGID: ${PGID:-65536}
       TZ: ${TZ:-Europe/Madrid}
       # Authentication is done by Authentik (forward-auth on the router); the app must not ask for its own login.
-      # Also set Settings > General > Security > Trusted Networks to Traefik's network (172.19.30.0/24) in the UI so the
-      # app logs the real client IP from X-Forwarded-For instead of Traefik's address.
       LIDARR__AUTH__METHOD: External
+      # Only the reverse proxy (Traefik's fixed IP on this app's frontend net) is trusted for X-Forwarded-For, so the
+      # app logs the real client IP.
+      LIDARR__SERVER__TRUSTEDNETWORKS: 172.19.47.10/32
+      # Host allow-list: the public name (Traefik) and the short service name used by Prowlarr/Seerr/Bazarr/Unpackerr.
+      # Any other Host header is rejected with 400.
+      LIDARR__SERVER__ALLOWEDHOSTS: lidarr.${DOMAIN:-boulebar.duckdns.org},lidarr
     labels:
       traefik.enable: true
-      traefik.docker.network: media-frontend-net
+      traefik.docker.network: lidarr-frontend-net
       traefik.http.routers.lidarr-rtr.rule: Host(`lidarr.${DOMAIN:-boulebar.duckdns.org}`)
       traefik.http.routers.lidarr-rtr.middlewares: authentik@docker
     restart: unless-stopped
 
 networks:
-  media-frontend-net:
+  radarr-frontend-net:
+    external: true # Defined in networks.yaml
+  sonarr-frontend-net:
+    external: true # Defined in networks.yaml
+  prowlarr-frontend-net:
+    external: true # Defined in networks.yaml
+  lidarr-frontend-net:
+    external: true # Defined in networks.yaml
+  bazarr-frontend-net:
+    external: true # Defined in networks.yaml
+  arr-backend-net:
+    external: true # Defined in networks.yaml
+  seerr-arr-net:
     external: true # Defined in networks.yaml

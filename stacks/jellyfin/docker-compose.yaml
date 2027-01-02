@@ -88,6 +88,7 @@ services:
       - ${BASE_PATH:-/volume2/docker/}jellyseerr:/app/config
     networks:
       - media-frontend-net
+      - seerr-arr-net # Reaches Radarr/Sonarr only
     healthcheck:
       test: ["CMD", "nc", "-z", "localhost", "5055"]
       interval: 30s
@@ -103,4 +104,6 @@ services:
 
 networks:
   media-frontend-net:
+    external: true # Defined in networks.yaml
+  seerr-arr-net:
     external: true # Defined in networks.yaml
