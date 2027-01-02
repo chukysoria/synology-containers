@@ -30,6 +30,8 @@ Shared networks (used by more than one stack) are defined in `stacks/networks.ya
 |immich-frontend-net|172.19.39.0/24|traefik, immich|
 |grafana-frontend-net|172.19.40.0/24|traefik, grafana|
 |crowdsec-ui-frontend-net|172.19.41.0/24|traefik, crowdsec-ui|
+|traefik-crowdsec-net (internal)|172.19.42.0/24|traefik (own): traefik, tf-crowdsec, crowdsec-ui|
+|crowdsec-egress|172.19.43.0/24|traefik (own): tf-crowdsec hub updates|
 |macvlan *|192.168.1.0/24|adguard, traefik|
 |authentik-db-net (internal)|172.27.0.0/16|databases, authentik|
 |grafana-db-net (internal)|172.28.0.0/16|databases, monitoring|

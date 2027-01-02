@@ -1,4 +1,177 @@
 ---
+# Main (internal) Traefik. Only LAN and Tailscale clients should reach it, and CrowdSec watches everything behind it.
+#
+# Entrypoint `websecure` applies (static config in ${BASE_PATH}traefik/traefik.yml, NOT in git, see below):
+#   hsts-header@file -> ip-allowlist@file (LAN + Tailscale, /volume2/docker/traefik/middleware.yaml) -> crowdsec@docker
+# so every router gets the allow-list and CrowdSec without per-app labels.
+#
+# CrowdSec (tf-crowdsec):
+#   - reads the Traefik access log (4xx/5xx, JSON) plus the stdout of the apps behind Traefik (Docker datasource via the
+#     read-only socket proxy) to detect probing and brute force (Authentik, Immich, *arr, Jellyfin, Grafana...);
+#   - the Traefik bouncer plugin enforces bans (stream mode) and sends each request to the AppSec WAF (port 7422);
+#   - RFC1918 is NOT auto-whitelisted here (the default crowdsecurity/whitelists parser is disabled), because every
+#     legitimate client is private. Only infrastructure is whitelisted (see tf_crowdsec_whitelist);
+#   - no community blocklist (DISABLE_ONLINE_API): outsiders are already rejected by ip-allowlist, and a private
+#     client IP is never in the CAPI anyway. Outsiders that reach the allow-list still end up as 403s in the log.
+#   - starts in OBSERVE mode (CROWDSEC_SIMULATION=true): alerts are raised and visible in crowdsec-ui but no IP is
+#     banned. Review alerts for a week or two, whitelist false positives, then set CROWDSEC_SIMULATION=false.
+#     (AppSec rule matches still block the single request either way.)
+#
+# Required changes to the live static config /volume2/docker/traefik/traefik.yml (applied on Traefik restart):
+#
+#   accessLog:
+#     filePath: /var/log/traefik/access.log
+#     format: json
+#     filters:
+#       statusCodes: ["400-599"]
+#     fields:
+#       defaultMode: keep
+#       headers:
+#         defaultMode: drop
+#         names:
+#           User-Agent: keep
+#   experimental:
+#     plugins:
+#       crowdsec-bouncer-traefik-plugin:
+#         moduleName: github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin
+#         version: v1.8.5
+#   entryPoints:
+#     websecure:
+#       http:
+#         middlewares:
+#           - hsts-header@file
+#           - ip-allowlist@file
+#           - crowdsec@docker
+#
+# Required env vars (Portainer): CROWDSEC_BOUNCER_KEY (`openssl rand -hex 32`); optional CROWDSEC_SIMULATION (default true).
+# Notifications/profile files are shared with the other CrowdSec engines (${BASE_PATH}crowdsec/{profiles.yaml,notifications/http.yaml}).
+# One-off, after the first start, register the web UI (see crowdsec-ui stack header) against this engine.
+
+volumes:
+  traefik_logs:
+  tf_crowdsec_config:
+  tf_crowdsec_data:
+
+configs:
+  tf_crowdsec_acquis:
+    content: |
+      # Traefik access log (glob: the file may not exist yet when CrowdSec starts)
+      filenames:
+        - /var/log/traefik/*.log
+      labels:
+        type: traefik
+      ---
+      # Apps behind Traefik, read from their stdout through the socket proxy. `program` selects the hub parser.
+      # Only apps whose auth failures reach stdout with the real client IP are listed; check with
+      # `docker exec <crowdsec> cscli metrics show acquisition parsers` and tune (see proposals in the PR/commit notes).
+      source: docker
+      container_name_regexp:
+        - ^authentik-server$
+      labels:
+        type: docker
+        program: authentik
+      ---
+      source: docker
+      container_name:
+        - immich_server
+      labels:
+        type: docker
+        program: immich
+      ---
+      source: docker
+      container_name_regexp:
+        - ^servarr-sonarr-1$
+      labels:
+        type: docker
+        program: Sonarr
+      ---
+      source: docker
+      container_name_regexp:
+        - ^servarr-radarr-1$
+      labels:
+        type: docker
+        program: Radarr
+      ---
+      source: docker
+      container_name_regexp:
+        - ^servarr-prowlarr-1$
+      labels:
+        type: docker
+        program: Prowlarr
+      ---
+      source: docker
+      container_name_regexp:
+        - ^jellyfin-jellyfin-1$
+      labels:
+        type: docker
+        program: jellyfin
+      ---
+      source: docker
+      container_name:
+        - seerr
+      labels:
+        type: docker
+        program: jellyseerr
+      ---
+      source: docker
+      container_name:
+        - grafana
+      labels:
+        type: docker
+        program: grafana
+      ---
+      # AppSec/WAF: the Traefik bouncer plugin forwards each request here (agentic pentest tools, virtual patching of CVEs).
+      # Reachable only on traefik-crowdsec-net.
+      source: appsec
+      listen_addr: 0.0.0.0:7422
+      # One local config: generic-rules and virtual-patching both load base-config (rule id 100), so listing both fails
+      appsec_configs:
+        - local/tf-appsec
+      name: tf-appsec
+      labels:
+        type: appsec
+
+  tf_crowdsec_appsec_config:
+    content: |
+      name: local/tf-appsec
+      default_remediation: ban
+      inband_rules:
+        - crowdsecurity/base-config
+        - crowdsecurity/generic-*
+        - crowdsecurity/vpatch-*
+
+  # Replaces crowdsecurity/whitelists (which ignores every private IP). Add here devices that must never be banned
+  # (your admin PC, Home Assistant, monitoring...).
+  tf_crowdsec_whitelist:
+    content: |
+      name: local/internal-whitelist
+      description: "Never ban the infrastructure itself; LAN clients are otherwise analysed like anyone else"
+      whitelist:
+        reason: "infrastructure"
+        ip:
+          - "127.0.0.1"
+          - "::1"
+          - "192.168.1.1" # gateway
+          - "192.168.1.6" # NAS host
+          - "192.168.1.8" # Home Assistant
+        cidr:
+          - "172.16.0.0/12" # Docker networks
+          - "192.168.1.48/28" # macvlan range (NAS host, Traefik, AdGuard)
+
+  tf_crowdsec_local_config:
+    content: |
+      api:
+        server:
+          # crowdsec-ui (172.19.42.20) needs this to delete alerts
+          trusted_ips:
+            - 127.0.0.1
+            - ::1
+            - 172.19.42.20
+
+  tf_crowdsec_simulation:
+    content: |
+      simulation: ${CROWDSEC_SIMULATION:-true}
+
 services:
   traefik:
     image: ghcr.io/chukysoria/traefik:v1.2.21@sha256:c2eeb3b63971a7ad902afd39dd60c1f6850a48ddc4ae40d4ca65ca00eaadd643
@@ -19,6 +192,7 @@ services:
         ipv4_address: 192.168.1.49
       firefly-frontend-net:
       socket-proxy:
+      traefik-crowdsec-net:
     dns:
       - 1.1.1.1
       - 8.8.8.8
@@ -34,6 +208,7 @@ services:
     volumes:
       - ${BASE_PATH:-/volume2/docker/}certs:/certs:rw
       - ${BASE_PATH:-/volume2/docker/}traefik:/config:rw
+      - traefik_logs:/var/log/traefik:rw
     labels:
       traefik.enable: true
       # Routers
@@ -41,10 +216,120 @@ services:
       traefik.http.routers.traefik-rtr.service: api@internal
       # Middlewares
       traefik.http.routers.traefik-rtr.middlewares: authentik@docker
+      # CrowdSec bouncer, applied to the whole websecure entrypoint (see header). Stream mode: bans are cached and refreshed every 60s.
+      traefik.http.middlewares.crowdsec.plugin.crowdsec-bouncer-traefik-plugin.enabled: true
+      traefik.http.middlewares.crowdsec.plugin.crowdsec-bouncer-traefik-plugin.crowdsecmode: stream
+      traefik.http.middlewares.crowdsec.plugin.crowdsec-bouncer-traefik-plugin.crowdseclapischeme: http
+      traefik.http.middlewares.crowdsec.plugin.crowdsec-bouncer-traefik-plugin.crowdseclapihost: tf-crowdsec:8080
+      traefik.http.middlewares.crowdsec.plugin.crowdsec-bouncer-traefik-plugin.crowdseclapikey: ${CROWDSEC_BOUNCER_KEY:?CrowdSec bouncer key (openssl rand -hex 32)}
+      traefik.http.middlewares.crowdsec.plugin.crowdsec-bouncer-traefik-plugin.updateintervalseconds: 60
+      traefik.http.middlewares.crowdsec.plugin.crowdsec-bouncer-traefik-plugin.defaultdecisionseconds: 60
+      traefik.http.middlewares.crowdsec.plugin.crowdsec-bouncer-traefik-plugin.loglevel: INFO
+      # Inline WAF check on every request
+      traefik.http.middlewares.crowdsec.plugin.crowdsec-bouncer-traefik-plugin.crowdsecappsecenabled: true
+      traefik.http.middlewares.crowdsec.plugin.crowdsec-bouncer-traefik-plugin.crowdsecappsechost: tf-crowdsec:7422
+      traefik.http.middlewares.crowdsec.plugin.crowdsec-bouncer-traefik-plugin.crowdsecappsecfailureblock: true # block when a rule matches
+      # Fail OPEN if the WAF is down: this Traefik also fronts Authentik/Portainer, so an outage must not lock you out
+      traefik.http.middlewares.crowdsec.plugin.crowdsec-bouncer-traefik-plugin.crowdsecappsecunreachableblock: false
+      # Inspect only the first 1 MiB of bodies (Immich/Jellyfin/qBittorrent uploads would otherwise be buffered up to 10 MiB)
+      traefik.http.middlewares.crowdsec.plugin.crowdsec-bouncer-traefik-plugin.crowdsecappsecbodylimit: 1048576
     restart: unless-stopped
     depends_on:
       docker-socket-proxy:
         condition: service_healthy
+      tf-init:
+        condition: service_completed_successfully
+      # The bouncer plugin needs the LAPI up to load decisions at startup
+      tf-crowdsec:
+        condition: service_healthy
+
+  # One-shot: creates the Traefik access log with the right owner (CrowdSec resolves its log glob only at startup).
+  tf-init:
+    image: alpine/git:v2.56.1@sha256:6b1d697616ee661cada7b2eb3e46202087ccb6aa14cdee2b316b3cf0f2930d06
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        touch /logs/access.log
+        chown ${PUID:-1029}:${PGID:-65536} /logs /logs/access.log
+    volumes:
+      - traefik_logs:/logs
+    network_mode: none
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+    security_opt:
+      - no-new-privileges:true
+    restart: "no"
+
+  # Reads the Traefik access log and the app logs, decides bans, runs the AppSec WAF.
+  tf-crowdsec:
+    image: crowdsecurity/crowdsec:v1.8.3@sha256:37c8e8120838a18e1e27e1cd175764018143121972f3934ae801129fcc3c3c42
+    environment:
+      TZ: ${TZ:-Europe/Madrid}
+      # Generic HTTP detection + WAF, then one collection per app whose logs are acquired above
+      COLLECTIONS: >-
+        crowdsecurity/traefik
+        crowdsecurity/http-cve
+        crowdsecurity/base-http-scenarios
+        crowdsecurity/appsec-generic-rules
+        crowdsecurity/appsec-virtual-patching
+        firix/authentik
+        gauth-fr/immich
+        schiz0phr3ne/sonarr
+        schiz0phr3ne/radarr
+        schiz0phr3ne/prowlarr
+        LePresidente/jellyfin
+        LePresidente/jellyseerr
+        LePresidente/grafana
+      PARSERS: crowdsecurity/docker-logs
+      # Private IPs are the only clients here, so the stock private-range whitelist must go (replaced by tf_crowdsec_whitelist)
+      DISABLE_PARSERS: crowdsecurity/whitelists
+      # SPA/API-heavy internal apps (Immich, Jellyfin, *arr) trigger this constantly with harmless 404s
+      DISABLE_SCENARIOS: crowdsecurity/http-crawl-non_statics
+      DISABLE_ONLINE_API: "true"
+      DOCKER_HOST: tcp://docker-socket-proxy:2375
+      # Registers the bouncer used by the Traefik plugin (same key as in the Traefik labels)
+      BOUNCER_KEY_traefik: ${CROWDSEC_BOUNCER_KEY:?CrowdSec bouncer key (openssl rand -hex 32)}
+    configs:
+      - source: tf_crowdsec_acquis
+        target: /etc/crowdsec/acquis.yaml
+      - source: tf_crowdsec_appsec_config
+        target: /etc/crowdsec/appsec-configs/tf-appsec.yaml
+      - source: tf_crowdsec_whitelist
+        target: /etc/crowdsec/parsers/s02-enrich/internal-whitelist.yaml
+      - source: tf_crowdsec_local_config
+        target: /etc/crowdsec/config.yaml.local
+      - source: tf_crowdsec_simulation
+        target: /etc/crowdsec/simulation.yaml
+    volumes:
+      - tf_crowdsec_config:/etc/crowdsec
+      - tf_crowdsec_data:/var/lib/crowdsec/data
+      - traefik_logs:/var/log/traefik:ro
+      # Shared with the other engines; kept outside git (webhook URL is a secret). Both must exist BEFORE deploying,
+      # be owned by root and not group/world-writable.
+      - ${BASE_PATH:-/volume2/docker/}crowdsec/notifications/http.yaml:/etc/crowdsec/notifications/http.yaml:ro
+      - ${BASE_PATH:-/volume2/docker/}crowdsec/profiles.yaml:/etc/crowdsec/profiles.yaml:ro
+    networks:
+      - traefik-crowdsec-net # LAPI + AppSec for Traefik (and crowdsec-ui)
+      - socket-proxy # read-only container logs
+      - crowdsec-egress # hub updates only
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "cscli", "lapi", "status"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 120s # first start installs the hub collections
+    depends_on:
+      tf-init:
+        condition: service_completed_successfully
+      docker-socket-proxy:
+        condition: service_healthy
+    restart: unless-stopped
 
   # Read-only, filtered access to the Docker API for Traefik.
   # Requires `providers.docker.endpoint: tcp://docker-socket-proxy:2375` in traefik.yml
@@ -79,6 +364,19 @@ services:
     restart: unless-stopped
 
 networks:
+  # LAPI/AppSec between Traefik, CrowdSec and crowdsec-ui; no egress
+  traefik-crowdsec-net:
+    name: traefik-crowdsec-net
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.19.42.0/24
+  # Only CrowdSec (hub updates)
+  crowdsec-egress:
+    name: crowdsec-egress
+    ipam:
+      config:
+        - subnet: 172.19.43.0/24
   socket-proxy:
     internal: true # Only Traefik <-> proxy, no outside access
   media-frontend-net:
