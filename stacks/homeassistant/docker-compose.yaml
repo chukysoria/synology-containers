@@ -382,7 +382,7 @@ services:
       - ha_logs_ha:/logs
     networks:
       - ha-backend
-    read_only: true
+    # No read_only: Compose copies inline `configs` into the container filesystem at create time.
     cap_drop:
       - ALL
     security_opt:
