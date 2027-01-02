@@ -383,7 +383,7 @@ services:
   # Streams the HA core log (Supervisor API through HA) and writes only the failed-login lines for CrowdSec.
   # No published ports; only reaches the HA VM through ha-backend.
   ha-log-poller:
-    image: busybox:1.37
+    image: busybox:1.37@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
     user: "65534:65534"
     entrypoint: ["sh", "/poller.sh"]
     environment:
