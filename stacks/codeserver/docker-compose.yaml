@@ -61,14 +61,23 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     environment:
-      CONTAINERS: 1
-      IMAGES: 1
-      NETWORKS: 1
-      VOLUMES: 1
-      EVENTS: 1
-      INFO: 1
-      VERSION: 1
-      POST: 0
+      # Defaults are read-only; override from the Portainer stack env vars for temporary extra rights
+      CONTAINERS: ${PROXY_CONTAINERS:-1}
+      IMAGES: ${PROXY_IMAGES:-1}
+      NETWORKS: ${PROXY_NETWORKS:-1}
+      VOLUMES: ${PROXY_VOLUMES:-1}
+      EVENTS: ${PROXY_EVENTS:-1}
+      INFO: ${PROXY_INFO:-1}
+      VERSION: ${PROXY_VERSION:-1}
+      POST: ${PROXY_POST:-0}
+      # Off by default; enable only when needed (EXEC and start/stop/restart also require POST=1)
+      EXEC: ${PROXY_EXEC:-0}
+      BUILD: ${PROXY_BUILD:-0}
+      SERVICES: ${PROXY_SERVICES:-0}
+      TASKS: ${PROXY_TASKS:-0}
+      ALLOW_START: ${PROXY_ALLOW_START:-0}
+      ALLOW_STOP: ${PROXY_ALLOW_STOP:-0}
+      ALLOW_RESTARTS: ${PROXY_ALLOW_RESTARTS:-0}
     read_only: true
     tmpfs:
       - /run
