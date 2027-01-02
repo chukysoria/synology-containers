@@ -64,6 +64,11 @@ configs:
       # Apps behind Traefik, read from their stdout through the socket proxy. `program` selects the hub parser.
       # Only apps whose auth failures reach stdout with the real client IP are listed; check with
       # `docker exec <crowdsec> cscli metrics show acquisition parsers` and tune (see proposals in the PR/commit notes).
+      # Matching: `container_name` is an exact match and is used for containers with a fixed container_name.
+      # Compose-generated names (<project>-<service>-<n>, project chosen at stack deploy) use `container_name_regexp`.
+      # CrowdSec matches the regexp against the name WITH its leading "/" (Docker API), so it must start with `^/`;
+      # a plain `^name$` never matches and the source silently reads nothing. The optional project prefix has no hyphen
+      # so that e.g. jellyfin-tailscale-jellyfin-1 (sidecar) is not picked up by the jellyfin pattern.
       source: docker
       container_name:
         - authentik-server
@@ -79,29 +84,29 @@ configs:
         program: immich
       ---
       source: docker
-      container_name:
-        - servarr-sonarr-1
+      container_name_regexp:
+        - ^/([a-z0-9_]+-)?sonarr-[0-9]+$
       labels:
         type: docker
         program: Sonarr
       ---
       source: docker
-      container_name:
-        - servarr-radarr-1
+      container_name_regexp:
+        - ^/([a-z0-9_]+-)?radarr-[0-9]+$
       labels:
         type: docker
         program: Radarr
       ---
       source: docker
-      container_name:
-        - servarr-prowlarr-1
+      container_name_regexp:
+        - ^/([a-z0-9_]+-)?prowlarr-[0-9]+$
       labels:
         type: docker
         program: Prowlarr
       ---
       source: docker
-      container_name:
-        - jellyfin-jellyfin-1
+      container_name_regexp:
+        - ^/([a-z0-9_]+-)?jellyfin-[0-9]+$
       labels:
         type: docker
         program: jellyfin
