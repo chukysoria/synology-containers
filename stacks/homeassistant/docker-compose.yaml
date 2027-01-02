@@ -8,9 +8,10 @@
 #   - The backend is the HA VM on the LAN, not a container, so ha-traefik also joins `ha-backend`
 #     (a bridge with egress, NATed to the LAN). Only ha-traefik is attached to it.
 #   - HA has no /admin path to hide, so the Funnel router only filters on host.
-#   - CrowdSec only sees the Traefik access log. HA answers a bad password with HTTP 200 (error form),
-#     so brute force is NOT visible there: HA's own ip_ban (configuration.yaml) plus the tight rate
-#     limit on the auth endpoints below cover that. Feed home-assistant.log to CrowdSec later if wanted.
+#   - HA answers a bad password with HTTP 200 (error form), so brute force is NOT visible in the Traefik access log.
+#     CrowdSec therefore also tails HA's own home-assistant.log ("Login attempt or request with invalid authentication
+#     from <ip>"), read from the VM through the Samba add-on (see ha_config_smb below and HA_SAMBA_* vars). HA's own
+#     ip_ban (configuration.yaml) and the tight rate limit on the auth endpoints below still apply.
 #
 # Home Assistant side (configuration.yaml on the VM):
 #   http:
@@ -25,6 +26,11 @@
 #     ip_ban_enabled: true
 #     login_attempts_threshold: 5
 #
+# Home Assistant log access: install the "Samba share" add-on in HA, set a username/password in its options and keep the
+# `config` share enabled. CrowdSec mounts it read-only over CIFS (the mount is done by the Docker daemon on the NAS,
+# so the container needs no extra network). Use a dedicated Samba user; the add-on has no per-share read-only user, so
+# the share's read-write access is limited by the `ro` mount option only on the NAS side.
+#
 # Required env vars (Portainer): TAILSCALE_AUTHKEY (existing), CROWDSEC_BOUNCER_KEY
 # (new, any random string, e.g. `openssl rand -hex 32`) and HA_BACKEND_URL (e.g. http://192.168.1.20:8123).
 # Tag the node (ha) in the Tailscale admin console and give it an ACL that reaches nothing else.
@@ -35,6 +41,13 @@ volumes:
   ha_traefik_plugins:
   ha_crowdsec_config:
   ha_crowdsec_data:
+  # HA VM's /config through the Samba add-on, read-only. Only home-assistant.log is used.
+  ha_config_smb:
+    driver: local
+    driver_opts:
+      type: cifs
+      device: //${HA_SAMBA_HOST:?HA VM IP, e.g. 192.168.1.20}/${HA_SAMBA_SHARE:-config}
+      o: addr=${HA_SAMBA_HOST},username=${HA_SAMBA_USER:?Samba add-on user},password=${HA_SAMBA_PASSWORD:?Samba add-on password},ro,vers=3.0,file_mode=0444,dir_mode=0555
 
 configs:
   ha_ts_serve:
@@ -60,6 +73,13 @@ configs:
       labels:
         type: traefik
       ---
+      # HA's own log, for the failed-login scenario. The share is CIFS, where inotify never fires, so poll.
+      filenames:
+        - /var/log/homeassistant/home-assistant.log
+      poll_without_inotify: true
+      labels:
+        type: home-assistant # NOT syslog: see ha_crowdsec_raw_parser
+      ---
       # AppSec/WAF: the Traefik bouncer plugin forwards each request here for inline inspection
       # (agentic pentest tools such as ARTEX, virtual patching of known CVEs). Reachable only on ha-internal.
       source: appsec
@@ -70,6 +90,19 @@ configs:
       name: ha-appsec
       labels:
         type: appsec
+
+  # The hub parser (crowdsecurity/home-assistant-logs) only runs on events whose `program` is home-assistant, which
+  # a plain file source never sets. This s00-raw parser sets it and copies the raw line to `message`.
+  ha_crowdsec_raw_parser:
+    content: |
+      name: local/home-assistant-raw
+      filter: "evt.Line.Labels.type == 'home-assistant'"
+      onsuccess: next_stage
+      statics:
+        - parsed: message
+          expression: evt.Line.Raw
+        - parsed: program
+          expression: "'home-assistant'"
 
   ha_crowdsec_appsec_config:
     content: |
@@ -280,7 +313,7 @@ services:
     image: crowdsecurity/crowdsec:v1.8.3@sha256:37c8e8120838a18e1e27e1cd175764018143121972f3934ae801129fcc3c3c42
     environment:
       TZ: ${TZ:-Europe/Madrid}
-      COLLECTIONS: crowdsecurity/traefik crowdsecurity/http-cve crowdsecurity/base-http-scenarios crowdsecurity/appsec-generic-rules crowdsecurity/appsec-virtual-patching
+      COLLECTIONS: crowdsecurity/traefik crowdsecurity/http-cve crowdsecurity/base-http-scenarios crowdsecurity/appsec-generic-rules crowdsecurity/appsec-virtual-patching crowdsecurity/home-assistant
       # Registers the bouncer used by the Traefik plugin (same key is given to the plugin in ha_traefik_dynamic)
       BOUNCER_KEY_traefik: ${CROWDSEC_BOUNCER_KEY:?CrowdSec bouncer key (openssl rand -hex 32)}
     configs:
@@ -288,8 +321,11 @@ services:
         target: /etc/crowdsec/acquis.yaml
       - source: ha_crowdsec_appsec_config
         target: /etc/crowdsec/appsec-configs/ha-appsec.yaml
+      - source: ha_crowdsec_raw_parser
+        target: /etc/crowdsec/parsers/s00-raw/home-assistant-raw.yaml
     volumes:
       - ha_crowdsec_config:/etc/crowdsec
+      - ha_config_smb:/var/log/homeassistant:ro
       - ha_crowdsec_data:/var/lib/crowdsec/data
       - ha_logs_traefik:/var/log/traefik:ro
       # Alert notifications (HA webhook). Kept outside git because the webhook URL is a secret.
