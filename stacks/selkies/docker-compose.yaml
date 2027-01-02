@@ -30,6 +30,9 @@
 # Required env vars (Portainer): TAILSCALE_AUTHKEY (existing), CROWDSEC_BOUNCER_KEY (new, `openssl rand -hex 32`),
 # AUTHENTIK_OUTPOST_TOKEN (step 3) and SELKIES_HOST (this node's FQDN, e.g. browser.<tailnet>.ts.net, no scheme/port).
 # Tag the node (browser) in the Tailscale admin console and give it an ACL that reaches nothing else.
+# CrowdSec also reads authentik-server's stdout (firix/authentik) via sel-docker-socket-proxy, to catch login brute force.
+# Authentik must log the real client IP: check `cscli alerts list` / `cscli metrics show acquisition parsers` after a few
+# failed logins from the Funnel; if the source is always 172.19.x, fix the trusted proxy CIDRs in stacks/authentik.
 # Reuses ${BASE_PATH}crowdsec/notifications/http.yaml and profiles.yaml from the homeassistant stack (they must exist).
 
 volumes:
@@ -62,6 +65,15 @@ configs:
         - /var/log/traefik/*.log # globs: the files may not exist yet when CrowdSec starts
       labels:
         type: traefik
+      ---
+      # Authentik stdout (read through sel-docker-socket-proxy): failed logins return HTTP 200 on the flow executor, so they
+      # never reach the access log above (400-599 only). The firix/authentik parser reads the `login_failed` events.
+      source: docker
+      container_name_regexp:
+        - ^authentik-server$
+      labels:
+        type: docker
+        program: authentik
       ---
       # AppSec/WAF: the Traefik bouncer plugin forwards each request here for inline inspection
       # (agentic pentest tools such as ARTEX, virtual patching of known CVEs). Reachable only on sel-internal.
@@ -316,12 +328,37 @@ services:
       - no-new-privileges:true
     restart: "no"
 
-  # Reads the Traefik log, decides bans, pulls community blocklists.
+  # Read-only, filtered Docker API so CrowdSec can read authentik-server's stdout (same image/settings as stacks/traefik).
+  sel-docker-socket-proxy:
+    image: tecnativa/docker-socket-proxy:v0.5.0@sha256:1f5038b54f06c3e18422902cf00ba21803d1c97805aae032e5e6673d532d3459
+    networks:
+      - sel-socket-proxy
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    environment:
+      CONTAINERS: 1 # list/inspect/logs only; everything else (and every POST) is denied
+      POST: 0
+    read_only: true
+    tmpfs:
+      - /run
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 2375"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  # Reads the Traefik log and Authentik's stdout, decides bans, pulls community blocklists.
   sel-crowdsec:
     image: crowdsecurity/crowdsec:v1.8.3@sha256:37c8e8120838a18e1e27e1cd175764018143121972f3934ae801129fcc3c3c42
     environment:
       TZ: ${TZ:-Europe/Madrid}
-      COLLECTIONS: crowdsecurity/traefik crowdsecurity/http-cve crowdsecurity/base-http-scenarios crowdsecurity/appsec-generic-rules crowdsecurity/appsec-virtual-patching
+      COLLECTIONS: crowdsecurity/traefik crowdsecurity/http-cve crowdsecurity/base-http-scenarios crowdsecurity/appsec-generic-rules crowdsecurity/appsec-virtual-patching firix/authentik
+      DOCKER_HOST: tcp://sel-docker-socket-proxy:2375
       BOUNCER_KEY_traefik: ${CROWDSEC_BOUNCER_KEY:?CrowdSec bouncer key (openssl rand -hex 32)}
     configs:
       - source: sel_crowdsec_acquis
@@ -338,6 +375,7 @@ services:
     networks:
       - sel-internal # LAPI for sel-traefik
       - sel-egress # hub, community blocklists
+      - sel-socket-proxy # read-only container logs (Authentik)
     security_opt:
       - no-new-privileges:true
     healthcheck:
@@ -349,6 +387,8 @@ services:
     depends_on:
       sel-init:
         condition: service_completed_successfully
+      sel-docker-socket-proxy:
+        condition: service_healthy
     restart: unless-stopped
 
   # Dedicated Traefik: only reachable from sel-tailscale, no Docker socket, only the routes above.
@@ -465,6 +505,13 @@ networks:
     ipam:
       config:
         - subnet: 172.19.26.0/24
+  # Only the Docker socket proxy and CrowdSec; no egress.
+  sel-socket-proxy:
+    name: sel-socket-proxy
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.19.28.0/24
   # Only selkies-chromium: its path to the internet. Fixed subnet so firewall rules can target it.
   sel-browser:
     name: sel-browser
