@@ -15,6 +15,10 @@ services:
       PUID: ${PUID:-1029}
       PGID: ${PGID:-65536}
       TZ: ${TZ:-Europe/Madrid}
+      # Authentication is done by Authentik (forward-auth on the router); the app must not ask for its own login.
+      # Also set Settings > General > Security > Trusted Networks to Traefik's network (172.19.30.0/24) in the UI so the
+      # app logs the real client IP from X-Forwarded-For instead of Traefik's address.
+      RADARR__AUTH__METHOD: External
     healthcheck:
       test: ["CMD", "/etc/s6-overlay/s6-rc.d/svc-radarr/data/check"]
       interval: 30s
@@ -44,6 +48,10 @@ services:
       PUID: ${PUID:-1029}
       PGID: ${PGID:-65536}
       TZ: ${TZ:-Europe/Madrid}
+      # Authentication is done by Authentik (forward-auth on the router); the app must not ask for its own login.
+      # Also set Settings > General > Security > Trusted Networks to Traefik's network (172.19.30.0/24) in the UI so the
+      # app logs the real client IP from X-Forwarded-For instead of Traefik's address.
+      SONARR__AUTH__METHOD: External
     healthcheck:
       test: ["CMD", "/etc/s6-overlay/s6-rc.d/svc-sonarr/data/check"]
       interval: 30s
@@ -99,6 +107,10 @@ services:
       PUID: ${PUID:-1029}
       PGID: ${PGID:-65536}
       TZ: ${TZ:-Europe/Madrid}
+      # Authentication is done by Authentik (forward-auth on the router); the app must not ask for its own login.
+      # Also set Settings > General > Security > Trusted Networks to Traefik's network (172.19.30.0/24) in the UI so the
+      # app logs the real client IP from X-Forwarded-For instead of Traefik's address.
+      PROWLARR__AUTH__METHOD: External
     healthcheck:
       test: ["CMD", "/etc/s6-overlay/s6-rc.d/svc-prowlarr/data/check"]
       interval: 30s
@@ -134,6 +146,10 @@ services:
       PUID: ${PUID:-1029}
       PGID: ${PGID:-65536}
       TZ: ${TZ:-Europe/Madrid}
+      # Authentication is done by Authentik (forward-auth on the router); the app must not ask for its own login.
+      # Also set Settings > General > Security > Trusted Networks to Traefik's network (172.19.30.0/24) in the UI so the
+      # app logs the real client IP from X-Forwarded-For instead of Traefik's address.
+      LIDARR__AUTH__METHOD: External
     labels:
       traefik.enable: true
       traefik.docker.network: media-frontend-net
