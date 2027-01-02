@@ -160,6 +160,13 @@ configs:
         - crowdsecurity/base-config
         - crowdsecurity/generic-*
         - crowdsecurity/vpatch-*
+      # Node-RED authenticates users itself (OIDC/Authentik), and its editor deploys flows with POST /flows containing
+      # function/exec nodes, which is exactly what this vpatch flags as an unauthenticated RCE. Drop ONLY that rule, ONLY for
+      # the Node-RED host; everything else (other rules, other hosts) keeps the full WAF.
+      pre_eval:
+        - filter: req.Host == "nodered.${DOMAIN:-boulebar.duckdns.org}"
+          apply:
+            - RemoveInBandRuleByName("crowdsecurity/vpatch-CVE-2026-58115")
 
   # Replaces crowdsecurity/whitelists (which ignores every private IP). Add here devices that must never be banned
   # (your admin PC, Home Assistant, monitoring...).
