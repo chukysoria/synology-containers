@@ -37,7 +37,7 @@ services:
       - no-new-privileges:true
     #network_mode: "container:gluetun"
     networks:
-      - media-frontend-net
+      - qbittorrent-frontend-net
       - arr-backend-net # *arr apps call qBittorrent here
     ports:
       - 6881:6881
@@ -62,7 +62,7 @@ services:
       # start_interval: 5s
     labels:
       traefik.enable: true
-      traefik.docker.network: media-frontend-net
+      traefik.docker.network: qbittorrent-frontend-net
       traefik.http.routers.qbit-rtr.rule: Host(`qbit.${DOMAIN:-boulebar.duckdns.org}`)
       traefik.http.routers.qbit-rtr.service: qbit-svc
       traefik.http.services.qbit-svc.loadbalancer.server.port: 8080
@@ -92,7 +92,7 @@ services:
     restart: unless-stopped
 
 networks:
-  media-frontend-net:
+  qbittorrent-frontend-net:
     external: true # Defined in networks.yaml
   arr-backend-net:
     external: true # Defined in networks.yaml

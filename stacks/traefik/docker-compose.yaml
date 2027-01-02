@@ -257,6 +257,8 @@ services:
         ipv4_address: 172.19.47.10 # Fixed: the *arr apps trust only this address (TRUSTEDNETWORKS)
       bazarr-frontend-net:
         ipv4_address: 172.19.48.10 # Fixed: the *arr apps trust only this address (TRUSTEDNETWORKS)
+      qbittorrent-frontend-net:
+        ipv4_address: 172.19.51.10
       authentik-frontend-net:
       portainer-frontend-net:
       pgadmin-frontend-net:
@@ -479,6 +481,8 @@ networks:
   lidarr-frontend-net:
     external: true # Defined in networks.yaml
   bazarr-frontend-net:
+    external: true # Defined in networks.yaml
+  qbittorrent-frontend-net:
     external: true # Defined in networks.yaml
   authentik-frontend-net:
     external: true # Defined in networks.yaml

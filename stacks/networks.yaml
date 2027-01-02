@@ -24,6 +24,7 @@ services:
       - prowlarr-frontend-net
       - lidarr-frontend-net
       - bazarr-frontend-net
+      - qbittorrent-frontend-net
       - arr-backend-net
       - seerr-arr-net
       - authentik-frontend-net
@@ -84,6 +85,13 @@ networks:
       config:
         - subnet: 172.19.48.0/24
           gateway: 172.19.48.1
+
+  qbittorrent-frontend-net:
+    name: qbittorrent-frontend-net
+    ipam:
+      config:
+        - subnet: 172.19.51.0/24
+          gateway: 172.19.51.1
 
   # Service-to-service API traffic between the *arr apps (no UI exposure to internet-facing containers).
   # Internal: no internet access; egress goes through each app's own frontend net.

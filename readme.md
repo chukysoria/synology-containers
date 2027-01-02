@@ -18,7 +18,8 @@ Shared networks (used by more than one stack) are defined in `stacks/networks.ya
 
 |Name|Subnet|Used by|
 |-|-|-|
-|media-frontend-net|172.19.30.0/24|traefik, jellyfin, seerr, qbittorrent|
+|media-frontend-net|172.19.30.0/24|traefik, jellyfin, seerr|
+|qbittorrent-frontend-net|172.19.51.0/24|traefik (fixed 172.19.51.10), qbittorrent|
 |radarr-frontend-net|172.19.44.0/24|traefik (fixed 172.19.44.10), radarr|
 |sonarr-frontend-net|172.19.45.0/24|traefik (fixed 172.19.45.10), sonarr|
 |prowlarr-frontend-net|172.19.46.0/24|traefik (fixed 172.19.46.10), prowlarr|
