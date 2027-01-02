@@ -12,8 +12,9 @@
 #     access; it has no Docker socket and no other routes.
 #   - The browser has to reach the IdP, so Authentik is published on Funnel :8443 but ONLY the paths the login flow needs.
 #     /if/admin/, /api/v3/core/*, etc. return 404 from the idp entry point.
-#   - selkies-chromium is on `sel-browser` (egress, so it can browse) and `sel-internal` (Traefik only). It can reach the LAN
-#     through the NAS NAT: block that with a DOCKER-USER rule for 172.19.27.0/24 -> 192.168.0.0/16 if you do not want it.
+#   - selkies-chromium is on `sel-browser` (egress, so it can browse) and `sel-internal` (Traefik only). Docker alone would
+#     let it reach the LAN and the NAS through NAT; scripts/docker-egress-firewall.sh (DSM Task Scheduler, as root) blocks
+#     that for sel-browser and the other Funnel-facing egress networks. Keep their subnets in sync with that script.
 #
 # === Authentik side (one-off, UI) ===
 # 1. Applications -> Providers -> Create "Proxy Provider", mode "Forward auth (single application)":
@@ -497,6 +498,10 @@ services:
       PGID: ${PGID:-65536}
       TZ: ${TZ:-Europe/Madrid}
       TITLE: Chromium
+      # Chromium runs --no-sandbox here, so a renderer exploit lands as `abc`. Hardening removes what would turn that into
+      # more: passwordless sudo (root), terminals/open tools, and the Selkies "command" websocket messages (run a command
+      # from the web client). Also disables file transfers/printing; set SELKIES_FILE_TRANSFERS explicitly to re-enable.
+      HARDEN_DESKTOP: "true"
     volumes:
       - ${BASE_PATH:-/volume2/docker/}selkies-chromium/config:/config
     shm_size: 1gb # Chromium crashes on tabs with the default 64 MB
