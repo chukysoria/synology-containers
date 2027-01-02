@@ -97,6 +97,16 @@ configs:
         - parsed: program
           expression: "'home-assistant'"
 
+  # crowdsec-ui reaches this LAPI over ha-lapi-net with a fixed IP; trusted_ips lets it delete alerts.
+  ha_crowdsec_local_config:
+    content: |
+      api:
+        server:
+          trusted_ips:
+            - 127.0.0.1
+            - ::1
+            - 172.19.52.20 # crowdsec-ui on ha-lapi-net
+
   # Streams HA core log from the Supervisor API and keeps only the http.ban lines (failed logins), without ANSI colours.
   # The whole loop feeds ONE awk, so reconnects (wget exits when the stream drops) never replay lines: each line
   # is remembered and skipped if seen again (the API replays the last line(s) on connect).
@@ -340,6 +350,8 @@ services:
         target: /etc/crowdsec/appsec-configs/ha-appsec.yaml
       - source: ha_crowdsec_raw_parser
         target: /etc/crowdsec/parsers/s00-raw/home-assistant-raw.yaml
+      - source: ha_crowdsec_local_config
+        target: /etc/crowdsec/config.yaml.local
     volumes:
       - ha_crowdsec_config:/etc/crowdsec
       - ha_logs_ha:/var/log/homeassistant:ro
@@ -353,6 +365,7 @@ services:
     networks:
       - ha-internal # LAPI for ha-traefik
       - ha-egress # hub, community blocklists
+      - ha-lapi-net # LAPI for crowdsec-ui only
     security_opt:
       - no-new-privileges:true
     # Traefik waits for this: the bouncer plugin needs the LAPI up to load decisions at startup
@@ -467,6 +480,13 @@ networks:
     ipam:
       config:
         - subnet: 172.19.23.0/24
+  # Only ha-crowdsec and crowdsec-ui (its LAPI), so the UI never joins ha-internal. No egress.
+  ha-lapi-net:
+    name: ha-lapi-net
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.19.52.0/24
   # Only ha-traefik: path to the HA VM on the LAN (NATed). Fixed subnet so firewall rules can target it.
   ha-backend:
     name: ha-backend

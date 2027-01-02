@@ -100,6 +100,16 @@ configs:
         - parsed: program
           expression: "'authentik'"
 
+  # crowdsec-ui reaches this LAPI over sel-lapi-net with a fixed IP; trusted_ips lets it delete alerts.
+  sel_crowdsec_local_config:
+    content: |
+      api:
+        server:
+          trusted_ips:
+            - 127.0.0.1
+            - ::1
+            - 172.19.53.20 # crowdsec-ui on sel-lapi-net
+
   sel_crowdsec_appsec_config:
     content: |
       name: local/sel-appsec
@@ -388,6 +398,8 @@ services:
         target: /etc/crowdsec/appsec-configs/sel-appsec.yaml
       - source: sel_crowdsec_authentik_raw
         target: /etc/crowdsec/parsers/s00-raw/authentik-raw.yaml
+      - source: sel_crowdsec_local_config
+        target: /etc/crowdsec/config.yaml.local
     volumes:
       - sel_crowdsec_config:/etc/crowdsec
       - sel_crowdsec_data:/var/lib/crowdsec/data
@@ -399,6 +411,7 @@ services:
       - sel-internal # LAPI for sel-traefik
       - sel-egress # hub, community blocklists
       - sel-socket-proxy # read-only container logs (Authentik)
+      - sel-lapi-net # LAPI for crowdsec-ui only
     security_opt:
       - no-new-privileges:true
     healthcheck:
@@ -532,6 +545,13 @@ networks:
     ipam:
       config:
         - subnet: 172.19.26.0/24
+  # Only sel-crowdsec and crowdsec-ui (its LAPI), so the UI never joins sel-internal (where the browser lives). No egress.
+  sel-lapi-net:
+    name: sel-lapi-net
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.19.53.0/24
   # Only the Docker socket proxy and CrowdSec; no egress.
   sel-socket-proxy:
     name: sel-socket-proxy

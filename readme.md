@@ -38,7 +38,7 @@ Shared networks (used by more than one stack) are defined in `stacks/networks.ya
 |immich-frontend-net|172.19.39.0/24|traefik, immich|
 |grafana-frontend-net|172.19.40.0/24|traefik, grafana|
 |crowdsec-ui-frontend-net|172.19.41.0/24|traefik, crowdsec-ui|
-|traefik-crowdsec-net (internal)|172.19.42.0/24|traefik (own): traefik, tf-crowdsec, crowdsec-ui|
+|traefik-crowdsec-net (internal)|172.19.42.0/24|traefik (own): traefik, tf-crowdsec|
 |crowdsec-egress|172.19.43.0/24|traefik (own): tf-crowdsec hub updates|
 |macvlan *|192.168.1.0/24|adguard, traefik|
 |authentik-db-net (internal)|172.27.0.0/16|databases, authentik|
@@ -54,5 +54,9 @@ Shared networks (used by more than one stack) are defined in `stacks/networks.ya
 |sel-internal (internal)|172.19.25.0/24|selkies (own): tailscale, traefik, crowdsec, firefox|
 |sel-egress|172.19.26.0/24|selkies (own): tailscale, crowdsec|
 |sel-browser|172.19.27.0/24|selkies (own): firefox internet access|
+|ha-lapi-net *(internal)*|172.19.52.0/24|homeassistant (own): ha-crowdsec, crowdsec-ui (.20)|
+|sel-lapi-net *(internal)*|172.19.53.0/24|selkies (own): sel-crowdsec, crowdsec-ui (.20)|
+|vw-lapi-net *(internal)*|172.19.54.0/24|vaultwarden (own): vw-crowdsec, crowdsec-ui (.20)|
+|tf-lapi-net *(internal)*|172.19.55.0/24|traefik (own): tf-crowdsec, crowdsec-ui (.20)|
 
 **\* Macvlan network - IP Range: 192.168.1.48/28**

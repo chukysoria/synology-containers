@@ -232,11 +232,11 @@ configs:
     content: |
       api:
         server:
-          # crowdsec-ui (172.19.42.20) needs this to delete alerts
+          # crowdsec-ui (fixed IP on tf-lapi-net) needs this to delete alerts
           trusted_ips:
             - 127.0.0.1
             - ::1
-            - 172.19.42.20
+            - 172.19.55.20
 
   tf_crowdsec_simulation:
     content: |
@@ -406,7 +406,8 @@ services:
       - ${BASE_PATH:-/volume2/docker/}crowdsec/notifications/http.yaml:/etc/crowdsec/notifications/http.yaml:ro
       - ${BASE_PATH:-/volume2/docker/}crowdsec/profiles.yaml:/etc/crowdsec/profiles.yaml:ro
     networks:
-      - traefik-crowdsec-net # LAPI + AppSec for Traefik (and crowdsec-ui)
+      - traefik-crowdsec-net # LAPI + AppSec for Traefik
+      - tf-lapi-net # LAPI for crowdsec-ui only
       - socket-proxy # read-only container logs
       - crowdsec-egress # hub updates only
     security_opt:
@@ -457,7 +458,14 @@ services:
     restart: unless-stopped
 
 networks:
-  # LAPI/AppSec between Traefik, CrowdSec and crowdsec-ui; no egress
+  # Only tf-crowdsec and crowdsec-ui (its LAPI), so the UI never shares a network with Traefik. No egress.
+  tf-lapi-net:
+    name: tf-lapi-net
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.19.55.0/24
+  # LAPI/AppSec between Traefik and CrowdSec; no egress
   traefik-crowdsec-net:
     name: traefik-crowdsec-net
     internal: true

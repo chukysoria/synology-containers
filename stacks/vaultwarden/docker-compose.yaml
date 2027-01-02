@@ -67,6 +67,16 @@ configs:
       labels:
         type: appsec
 
+  # crowdsec-ui reaches this LAPI over vw-lapi-net with a fixed IP; trusted_ips lets it delete alerts.
+  vw_crowdsec_local_config:
+    content: |
+      api:
+        server:
+          trusted_ips:
+            - 127.0.0.1
+            - ::1
+            - 172.19.54.20 # crowdsec-ui on vw-lapi-net
+
   vw_crowdsec_appsec_config:
     content: |
       name: local/vw-appsec
@@ -317,6 +327,8 @@ services:
         target: /etc/crowdsec/acquis.yaml
       - source: vw_crowdsec_appsec_config
         target: /etc/crowdsec/appsec-configs/vw-appsec.yaml
+      - source: vw_crowdsec_local_config
+        target: /etc/crowdsec/config.yaml.local
     volumes:
       - vw_crowdsec_config:/etc/crowdsec
       - vw_crowdsec_data:/var/lib/crowdsec/data
@@ -325,6 +337,7 @@ services:
     networks:
       - vaultwarden-internal # LAPI for vw-traefik
       - vaultwarden-egress # hub, community blocklists
+      - vw-lapi-net # LAPI for crowdsec-ui only
     security_opt:
       - no-new-privileges:true
     # Traefik waits for this: the bouncer plugin needs the LAPI up to load decisions at startup
@@ -430,6 +443,13 @@ networks:
     ipam:
       config:
         - subnet: 172.19.20.0/24
+  # Only vw-crowdsec and crowdsec-ui (its LAPI), so the UI never joins vaultwarden-internal. No egress.
+  vw-lapi-net:
+    name: vw-lapi-net
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.19.54.0/24
   # Outbound-capable network for the sidecar (Tailscale) and Vaultwarden (SMTP/push/icons).
   # Fixed subnet so LAN-egress firewall rules can target it.
   vaultwarden-egress:

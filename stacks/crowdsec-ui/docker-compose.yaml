@@ -2,7 +2,7 @@
 # Single web UI for the four CrowdSec engines (ha-crowdsec, sel-crowdsec, vw-crowdsec, tf-crowdsec of the main Traefik), published through the main
 # Traefik behind Authentik. Alerts, decisions (ban/unban), metrics and notifications per engine, plus a combined view.
 #
-# Deploy AFTER the homeassistant, selkies, vaultwarden and traefik stacks (their *-internal / traefik-crowdsec-net networks must exist).
+# Deploy AFTER the homeassistant, selkies, vaultwarden and traefik stacks (their *-lapi-net networks must exist).
 #
 # One-off, per engine: register a watcher account for the UI (same password for all three):
 #   docker exec ha-crowdsec cscli machines add crowdsec-web-ui --password '<CROWDSEC_UI_PASSWORD>' -f /dev/null
@@ -14,8 +14,9 @@
 # Required env vars (Portainer): CROWDSEC_UI_PASSWORD (the password above, `openssl rand -hex 32`).
 # First visit: the UI asks you to create its own admin account (it sits behind Authentik too).
 #
-# Isolation note: the UI joins the three *-internal networks (no egress) to reach each LAPI on :8080. It is the only
-# container shared between those stacks; it has no access to Traefik or the apps there, only to CrowdSec's API.
+# Isolation: each engine stack defines a small internal `*-lapi-net` (172.19.52-55.0/24) holding ONLY that engine and this UI
+# (fixed .20, matching the engine's api.server.trusted_ips). The UI never joins the stacks' *-internal networks, so it cannot
+# reach Vaultwarden, the Selkies browser, the Funnel Traefiks or the main Traefik: only each LAPI on :8080.
 
 services:
   crowdsec-ui:
@@ -49,14 +50,15 @@ services:
       - ${BASE_PATH:-/volume2/docker/}crowdsec-ui:/app/data
     networks:
       crowdsec-ui-frontend-net:
-      ha-internal:
-        ipv4_address: 172.19.22.20 # fixed: must match api.server.trusted_ips of ha-crowdsec (needed to delete alerts)
-      sel-internal:
-        ipv4_address: 172.19.25.20 # fixed: must match api.server.trusted_ips of sel-crowdsec
-      vaultwarden-internal:
-        ipv4_address: 172.19.20.20 # fixed: must match api.server.trusted_ips of vw-crowdsec
-      traefik-crowdsec-net:
-        ipv4_address: 172.19.42.20 # fixed: matches trusted_ips of tf-crowdsec (tf_crowdsec_local_config)
+      # Fixed IPs: must match api.server.trusted_ips in each engine's *_crowdsec_local_config (needed to delete alerts)
+      ha-lapi-net:
+        ipv4_address: 172.19.52.20
+      sel-lapi-net:
+        ipv4_address: 172.19.53.20
+      vw-lapi-net:
+        ipv4_address: 172.19.54.20
+      tf-lapi-net:
+        ipv4_address: 172.19.55.20
     security_opt:
       - no-new-privileges:true
     labels:
@@ -70,11 +72,11 @@ services:
 networks:
   crowdsec-ui-frontend-net:
     external: true # Defined in networks.yaml
-  ha-internal:
+  ha-lapi-net:
     external: true # Defined in stacks/homeassistant
-  sel-internal:
+  sel-lapi-net:
     external: true # Defined in stacks/selkies
-  vaultwarden-internal:
+  vw-lapi-net:
     external: true # Defined in stacks/vaultwarden
-  traefik-crowdsec-net:
+  tf-lapi-net:
     external: true # Defined in stacks/traefik
