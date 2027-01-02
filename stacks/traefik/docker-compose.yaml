@@ -86,27 +86,6 @@ configs:
       ---
       source: docker
       container_name_regexp:
-        - ^/([a-z0-9_]+-)?sonarr-[0-9]+$
-      labels:
-        type: appstdout
-        program: Sonarr
-      ---
-      source: docker
-      container_name_regexp:
-        - ^/([a-z0-9_]+-)?radarr-[0-9]+$
-      labels:
-        type: appstdout
-        program: Radarr
-      ---
-      source: docker
-      container_name_regexp:
-        - ^/([a-z0-9_]+-)?prowlarr-[0-9]+$
-      labels:
-        type: appstdout
-        program: Prowlarr
-      ---
-      source: docker
-      container_name_regexp:
         - ^/([a-z0-9_]+-)?jellyfin-[0-9]+$
       labels:
         type: appstdout
