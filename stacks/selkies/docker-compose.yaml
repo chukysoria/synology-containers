@@ -67,13 +67,12 @@ configs:
         type: traefik
       ---
       # Authentik stdout (read through sel-docker-socket-proxy): failed logins return HTTP 200 on the flow executor, so they
-      # never reach the access log above (400-599 only). The firix/authentik parser reads the `login_failed` events.
+      # never reach the access log above (400-599 only). firix/authentik reads `login_failed` / `invalid_identifier`.
       source: docker
       container_name:
         - authentik-server
       labels:
-        type: docker
-        program: authentik
+        type: authentik # NOT `docker`: that routes the plain JSON lines through crowdsecurity/docker-logs, which blanks them
       ---
       # AppSec/WAF: the Traefik bouncer plugin forwards each request here for inline inspection
       # (agentic pentest tools such as ARTEX, virtual patching of known CVEs). Reachable only on sel-internal.
@@ -85,6 +84,20 @@ configs:
       name: sel-appsec
       labels:
         type: appsec
+
+  # The docker datasource delivers plain lines; the hub's firix/authentik-logs parser wants evt.Parsed.message/program, which
+  # only crowdsecurity/docker-logs sets (for Docker's own JSON log files, so it empties our lines). This does it instead.
+  sel_crowdsec_authentik_raw:
+    content: |
+      name: local/authentik-raw
+      description: "Pass authentik-server stdout (plain JSON) to firix/authentik-logs"
+      filter: "evt.Line.Labels.type == 'authentik'"
+      onsuccess: next_stage
+      statics:
+        - parsed: message
+          expression: evt.Line.Raw
+        - parsed: program
+          expression: "'authentik'"
 
   sel_crowdsec_appsec_config:
     content: |
@@ -370,6 +383,8 @@ services:
         target: /etc/crowdsec/acquis.yaml
       - source: sel_crowdsec_appsec_config
         target: /etc/crowdsec/appsec-configs/sel-appsec.yaml
+      - source: sel_crowdsec_authentik_raw
+        target: /etc/crowdsec/parsers/s00-raw/authentik-raw.yaml
     volumes:
       - sel_crowdsec_config:/etc/crowdsec
       - sel_crowdsec_data:/var/lib/crowdsec/data
