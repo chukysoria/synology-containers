@@ -1,0 +1,14 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(docker compose config *)",
+      "Bash(docker volume ls *)",
+      "Bash(docker network inspect *)",
+      "Bash(docker network ls *)",
+      "Bash(docker image inspect *)",
+      "Bash(docker volume inspect *)",
+      "Bash(docker system df *)",
+      "Bash(docker compose version)"
+    ]
+  }
+}
