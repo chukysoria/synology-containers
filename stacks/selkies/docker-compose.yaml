@@ -374,6 +374,8 @@ services:
   sel-crowdsec:
     image: crowdsecurity/crowdsec:v1.8.3@sha256:37c8e8120838a18e1e27e1cd175764018143121972f3934ae801129fcc3c3c42
     environment:
+      # Name this engine registers with on its own LAPI (shown in cscli machines / alerts / crowdsec-ui instead of `localhost`)
+      CUSTOM_HOSTNAME: sel-crowdsec
       TZ: ${TZ:-Europe/Madrid}
       COLLECTIONS: crowdsecurity/traefik crowdsecurity/http-cve crowdsecurity/base-http-scenarios crowdsecurity/appsec-generic-rules crowdsecurity/appsec-virtual-patching firix/authentik
       DOCKER_HOST: tcp://sel-docker-socket-proxy:2375
