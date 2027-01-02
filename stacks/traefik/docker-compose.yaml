@@ -64,6 +64,7 @@ configs:
       # Apps behind Traefik, read from their stdout through the socket proxy. `program` selects the hub parser.
       # Only apps whose auth failures reach stdout with the real client IP are listed; check with
       # `docker exec <crowdsec> cscli metrics show acquisition parsers` and tune (see proposals in the PR/commit notes).
+      # Labels: `type: appstdout` (NOT `docker`, see tf_crowdsec_app_stdout_raw) + `program` (selects the hub parser).
       # Matching: `container_name` is an exact match and is used for containers with a fixed container_name.
       # Compose-generated names (<project>-<service>-<n>, project chosen at stack deploy) use `container_name_regexp`.
       # CrowdSec matches the regexp against the name WITH its leading "/" (Docker API), so it must start with `^/`;
@@ -73,56 +74,56 @@ configs:
       container_name:
         - authentik-server
       labels:
-        type: docker
+        type: appstdout
         program: authentik
       ---
       source: docker
       container_name:
         - immich_server
       labels:
-        type: docker
+        type: appstdout
         program: immich
       ---
       source: docker
       container_name_regexp:
         - ^/([a-z0-9_]+-)?sonarr-[0-9]+$
       labels:
-        type: docker
+        type: appstdout
         program: Sonarr
       ---
       source: docker
       container_name_regexp:
         - ^/([a-z0-9_]+-)?radarr-[0-9]+$
       labels:
-        type: docker
+        type: appstdout
         program: Radarr
       ---
       source: docker
       container_name_regexp:
         - ^/([a-z0-9_]+-)?prowlarr-[0-9]+$
       labels:
-        type: docker
+        type: appstdout
         program: Prowlarr
       ---
       source: docker
       container_name_regexp:
         - ^/([a-z0-9_]+-)?jellyfin-[0-9]+$
       labels:
-        type: docker
+        type: appstdout
         program: jellyfin
       ---
       source: docker
       container_name:
         - seerr
       labels:
-        type: docker
+        type: appstdout
         program: jellyseerr
       ---
       source: docker
       container_name:
         - grafana
       labels:
-        type: docker
+        type: appstdout
         program: grafana
       ---
       # AppSec/WAF: the Traefik bouncer plugin forwards each request here (agentic pentest tools, virtual patching of CVEs).
@@ -135,6 +136,21 @@ configs:
       name: tf-appsec
       labels:
         type: appsec
+
+  # The docker datasource delivers plain stdout lines. `type: docker` would send them through crowdsecurity/docker-logs, which
+  # expects Docker's JSON log-file format and blanks them (all lines "unparsed"). The hub app parsers only need
+  # evt.Parsed.message / evt.Parsed.program, so this sets them from the line and the source's `program` label.
+  tf_crowdsec_app_stdout_raw:
+    content: |
+      name: local/app-stdout-raw
+      description: "Expose plain docker stdout lines to the hub app parsers (they filter on evt.Parsed.program)"
+      filter: "evt.Line.Labels.type == 'appstdout'"
+      onsuccess: next_stage
+      statics:
+        - parsed: message
+          expression: evt.Line.Raw
+        - parsed: program
+          expression: evt.Line.Labels.program
 
   tf_crowdsec_appsec_config:
     content: |
@@ -306,6 +322,8 @@ services:
         target: /etc/crowdsec/appsec-configs/tf-appsec.yaml
       - source: tf_crowdsec_whitelist
         target: /etc/crowdsec/parsers/s02-enrich/internal-whitelist.yaml
+      - source: tf_crowdsec_app_stdout_raw
+        target: /etc/crowdsec/parsers/s00-raw/app-stdout-raw.yaml
       - source: tf_crowdsec_local_config
         target: /etc/crowdsec/config.yaml.local
       - source: tf_crowdsec_simulation
