@@ -336,7 +336,12 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     environment:
-      CONTAINERS: 1 # list/inspect/logs only; everything else (and every POST) is denied
+      # The CrowdSec docker datasource also needs info/version at startup and events to follow containers.
+      # Same set as the main Traefik's proxy; everything else (and every POST) is denied.
+      CONTAINERS: 1
+      EVENTS: 1
+      VERSION: 1
+      INFO: 1
       POST: 0
     read_only: true
     tmpfs:
