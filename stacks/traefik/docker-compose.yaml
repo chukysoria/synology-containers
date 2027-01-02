@@ -65,8 +65,8 @@ configs:
       # Only apps whose auth failures reach stdout with the real client IP are listed; check with
       # `docker exec <crowdsec> cscli metrics show acquisition parsers` and tune (see proposals in the PR/commit notes).
       source: docker
-      container_name_regexp:
-        - ^authentik-server$
+      container_name:
+        - authentik-server
       labels:
         type: docker
         program: authentik
@@ -79,29 +79,29 @@ configs:
         program: immich
       ---
       source: docker
-      container_name_regexp:
-        - ^servarr-sonarr-1$
+      container_name:
+        - servarr-sonarr-1
       labels:
         type: docker
         program: Sonarr
       ---
       source: docker
-      container_name_regexp:
-        - ^servarr-radarr-1$
+      container_name:
+        - servarr-radarr-1
       labels:
         type: docker
         program: Radarr
       ---
       source: docker
-      container_name_regexp:
-        - ^servarr-prowlarr-1$
+      container_name:
+        - servarr-prowlarr-1
       labels:
         type: docker
         program: Prowlarr
       ---
       source: docker
-      container_name_regexp:
-        - ^jellyfin-jellyfin-1$
+      container_name:
+        - jellyfin-jellyfin-1
       labels:
         type: docker
         program: jellyfin

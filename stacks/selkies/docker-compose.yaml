@@ -69,8 +69,8 @@ configs:
       # Authentik stdout (read through sel-docker-socket-proxy): failed logins return HTTP 200 on the flow executor, so they
       # never reach the access log above (400-599 only). The firix/authentik parser reads the `login_failed` events.
       source: docker
-      container_name_regexp:
-        - ^authentik-server$
+      container_name:
+        - authentik-server
       labels:
         type: docker
         program: authentik
