@@ -126,6 +126,15 @@ configs:
         type: appstdout
         program: grafana
       ---
+      # pgAdmin (no hub parser): a failed login is POST /authenticate/login -> 302 back to /login, so the Traefik access log
+      # (4xx/5xx only) never sees it. Parsed by local/pgadmin-logs, counted by local/pgadmin-bf.
+      source: docker
+      container_name_regexp:
+        - ^/([a-z0-9_]+-)?pgadmin-[0-9]+$
+      labels:
+        type: appstdout
+        program: pgadmin
+      ---
       # AppSec/WAF: the Traefik bouncer plugin forwards each request here (agentic pentest tools, virtual patching of CVEs).
       # Reachable only on traefik-crowdsec-net.
       source: appsec
@@ -151,6 +160,50 @@ configs:
           expression: evt.Line.Raw
         - parsed: program
           expression: evt.Line.Labels.program
+
+  tf_crowdsec_pgadmin_parser:
+    content: |
+      name: local/pgadmin-logs
+      description: "Parse pgAdmin (gunicorn access log) and flag login form submissions"
+      filter: "evt.Parsed.program == 'pgadmin'"
+      onsuccess: next_stage
+      grok:
+        pattern: '%{IPORHOST:remote_addr} - %{NOTSPACE:remote_user} \[%{HTTPDATE:time_local}\] "%{WORD:verb} %{NOTSPACE:request} HTTP/%{NUMBER:http_version}" %{NUMBER:http_status} %{NUMBER:body_bytes_sent}'
+        apply_on: message
+      statics:
+        - meta: service
+          value: pgadmin
+        - meta: source_ip
+          expression: evt.Parsed.remote_addr
+        - target: evt.StrTime
+          expression: evt.Parsed.time_local
+      nodes:
+        # Success and failure are the same line (302); only the redirect target differs and it is not logged. Counting
+        # submissions is enough: a person does a handful per minute at most.
+        - filter: "evt.Parsed.verb == 'POST' && evt.Parsed.request startsWith '/authenticate/login'"
+          statics:
+            - meta: log_type
+              value: pgadmin_login_attempt
+
+  tf_crowdsec_pgadmin_scenario:
+    content: |
+      type: leaky
+      name: local/pgadmin-bf
+      description: "Detect pgAdmin login brute force"
+      filter: "evt.Meta.log_type == 'pgadmin_login_attempt'"
+      groupby: evt.Meta.source_ip
+      leakspeed: 30s
+      capacity: 5
+      blackhole: 1m
+      labels:
+        service: pgadmin
+        behavior: "http:bruteforce"
+        spoofable: 0
+        confidence: 3
+        classification:
+          - attack.T1110
+        label: "pgAdmin Bruteforce"
+        remediation: true
 
   tf_crowdsec_appsec_config:
     content: |
@@ -337,6 +390,10 @@ services:
         target: /etc/crowdsec/acquis.yaml
       - source: tf_crowdsec_appsec_config
         target: /etc/crowdsec/appsec-configs/tf-appsec.yaml
+      - source: tf_crowdsec_pgadmin_parser
+        target: /etc/crowdsec/parsers/s01-parse/pgadmin-logs.yaml
+      - source: tf_crowdsec_pgadmin_scenario
+        target: /etc/crowdsec/scenarios/pgadmin-bf.yaml
       - source: tf_crowdsec_args_limit
         target: /etc/crowdsec/appsec-rules/args-limit.yaml
       - source: tf_crowdsec_whitelist
