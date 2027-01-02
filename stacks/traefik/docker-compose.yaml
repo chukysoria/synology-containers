@@ -157,16 +157,26 @@ configs:
       name: local/tf-appsec
       default_remediation: ban
       inband_rules:
+        - local/args-limit
         - crowdsecurity/base-config
         - crowdsecurity/generic-*
         - crowdsecurity/vpatch-*
-      # Node-RED authenticates users itself (OIDC/Authentik), and its editor deploys flows with POST /flows containing
-      # function/exec nodes, which is exactly what this vpatch flags as an unauthenticated RCE. Drop ONLY that rule, ONLY for
-      # the Node-RED host; everything else (other rules, other hosts) keeps the full WAF.
+      # Node-RED authenticates users itself (OIDC/Authentik) and its editor deploys a flow with POST /flows containing
+      # function/exec nodes, which crowdsecurity/vpatch-CVE-2026-58115 flags as an unauthenticated RCE (false positive here).
+      # Drop ONLY that rule, ONLY for the Node-RED host, ONLY in the in-band phase; all other rules keep inspecting it.
       pre_eval:
-        - filter: req.Host == "nodered.${DOMAIN:-boulebar.duckdns.org}"
+        - filter: IsInBand && req.Host == "nodered.${DOMAIN:-boulebar.duckdns.org}"
           apply:
             - RemoveInBandRuleByName("crowdsecurity/vpatch-CVE-2026-58115")
+
+  # JSON bodies are flattened into WAF arguments; the default limit (1000) drops the request (protocol error too_many_args)
+  # for a real Node-RED flow (400 nodes ~ 2000 args). Global: the limit is per WAF, not per host.
+  tf_crowdsec_args_limit:
+    content: |
+      name: local/args-limit
+      description: "Raise the WAF argument limit so large JSON bodies (Node-RED flows) are inspected instead of dropped"
+      seclang_rules:
+        - SecArgumentsLimit 10000
 
   # Replaces crowdsecurity/whitelists (which ignores every private IP). Add here devices that must never be banned
   # (your admin PC, Home Assistant, monitoring...).
@@ -327,6 +337,8 @@ services:
         target: /etc/crowdsec/acquis.yaml
       - source: tf_crowdsec_appsec_config
         target: /etc/crowdsec/appsec-configs/tf-appsec.yaml
+      - source: tf_crowdsec_args_limit
+        target: /etc/crowdsec/appsec-rules/args-limit.yaml
       - source: tf_crowdsec_whitelist
         target: /etc/crowdsec/parsers/s02-enrich/internal-whitelist.yaml
       - source: tf_crowdsec_app_stdout_raw
